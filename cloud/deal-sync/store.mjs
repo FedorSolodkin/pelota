@@ -1,7 +1,7 @@
 import {applyEvent,eventTypes,initialDealState} from './model.mjs';
 import {currentPaymentEvidence} from './payment-snapshots.mjs';
 import {currentSubscriptionEvidence} from './subscription-snapshots.mjs';
-import {currentDocumentEvidence} from './document-snapshots.mjs';
+import {currentDocumentEvidence,documentNeedsReview} from './document-snapshots.mjs';
 const hex=bytes=>Array.from(new Uint8Array(bytes),x=>x.toString(16).padStart(2,'0')).join('');
 export async function eventFingerprint(event){const bytes=new TextEncoder().encode(JSON.stringify([event.deal_id,event.contact_id,event.event,event.occurred_at]));return hex(await crypto.subtle.digest('SHA-256',bytes));}
 function validate(source,e){
@@ -23,6 +23,8 @@ export async function projectContact(db,contactId,scope={}){
  // Keep the unscoped projection available to internal callers, but do not expose
  // either stream when a caller explicitly supplies an unset or invalid package.
  if(scope.packageType!==undefined&&!['website','webai','ai'].includes(scope.packageType))return null;
+ // Live evidence by default; a staging deployment may explicitly read test-mode records only.
+ const liveMode=scope.liveMode===undefined?true:scope.liveMode;if(typeof liveMode!=='boolean')throw Error('invalid evidence mode');const mode=Number(liveMode);
  const rows=await db.prepare('SELECT source,event_id,event,occurred_at,received_at FROM deal_sync_events WHERE deal_id=? AND contact_id=? ORDER BY occurred_at,source,event_id').bind(scope.dealId,contactId).all();
  // The database has already deduplicated (source, event_id). Use a short,
  // unique projection-local identity so a valid 200-character ID stays valid.
@@ -40,39 +42,40 @@ export async function projectContact(db,contactId,scope={}){
  }
  if(scope.dealId&&['website','webai'].includes(scope.packageType)&&Number.isInteger(scope.now)){
   const result=await db.prepare('SELECT deal_id,contact_id,package_type,event,amount_cents,live_mode,status,checked_at,last_error FROM payment_snapshots WHERE deal_id=? AND contact_id=?').bind(scope.dealId,contactId).all();
-  const relevant=result.results.filter(x=>x.package_type===scope.packageType&&x.live_mode===1);
-  const payment=currentPaymentEvidence(relevant,{dealId:scope.dealId,contactId,packageType:scope.packageType,now:scope.now});
+  const relevant=result.results.filter(x=>x.package_type===scope.packageType&&x.live_mode===mode);
+  const payment=currentPaymentEvidence(relevant,{dealId:scope.dealId,contactId,packageType:scope.packageType,now:scope.now,liveMode});
   if(relevant.length&&!state)state=initialDealState();
   if(state){
    const stamp=new Date(scope.now*1000).toISOString();
    if(payment.depositPaid)state=applyEvent(state,{event_id:'snapshot:deposit',event:'deposit_paid',occurred_at:stamp}).state;
    if(payment.websitePaid)state=applyEvent(state,{event_id:'snapshot:final',event:'final_paid',occurred_at:stamp}).state;
-   state.paymentUnverified=relevant.some(x=>{const p=currentPaymentEvidence([x],{dealId:scope.dealId,contactId,packageType:scope.packageType,now:scope.now});return !p.depositPaid&&!p.websitePaid});
+   state.paymentUnverified=relevant.some(x=>{const p=currentPaymentEvidence([x],{dealId:scope.dealId,contactId,packageType:scope.packageType,now:scope.now,liveMode});return !p.depositPaid&&!p.websitePaid});
    state.confirmedDeposit=payment.depositPaid&&!state.paymentUnverified;state.confirmedWebsitePayment=payment.websitePaid&&!state.paymentUnverified;
   }
  }
  if(scope.dealId&&['ai','webai'].includes(scope.packageType)&&Number.isInteger(scope.now)){
   const result=await db.prepare('SELECT deal_id,contact_id,package_type,amount_cents,live_mode,status,checked_at,last_error FROM subscription_snapshots WHERE deal_id=? AND contact_id=?').bind(scope.dealId,contactId).all();
-  const relevant=result.results.filter(x=>x.package_type===scope.packageType&&x.live_mode===1);
-  const details={dealId:scope.dealId,contactId,packageType:scope.packageType,now:scope.now};
+  const relevant=result.results.filter(x=>x.package_type===scope.packageType&&x.live_mode===mode);
+  const details={dealId:scope.dealId,contactId,packageType:scope.packageType,now:scope.now,liveMode};
   const paid=currentSubscriptionEvidence(relevant,details);
   if(relevant.length&&!state)state=initialDealState();
   if(state){
    if(paid)state=applyEvent(state,{event_id:'snapshot:ai',event:'ai_subscription_paid',occurred_at:new Date(scope.now*1000).toISOString()}).state;
    state.subscriptionUnverified=relevant.some(x=>!currentSubscriptionEvidence([x],details));
+   state.confirmedAiSubscription=paid&&!state.subscriptionUnverified;
   }
  }
  if(scope.dealId&&['website','ai','webai'].includes(scope.packageType)&&Number.isInteger(scope.now)){
   const result=await db.prepare('SELECT deal_id,contact_id,package_type,kind,live_mode,status,sent,checked_at,last_error FROM document_snapshots WHERE deal_id=? AND contact_id=?').bind(scope.dealId,contactId).all();
-  const relevant=result.results.filter(x=>x.package_type===scope.packageType&&x.live_mode===1);
-  const details={dealId:scope.dealId,contactId,packageType:scope.packageType,now:scope.now},evidence=currentDocumentEvidence(relevant,details);
+  const relevant=result.results.filter(x=>x.package_type===scope.packageType&&x.live_mode===mode);
+  const details={dealId:scope.dealId,contactId,packageType:scope.packageType,now:scope.now,liveMode},evidence=currentDocumentEvidence(relevant,details);
   if(relevant.length&&!state)state=initialDealState();
   if(state){const stamp=new Date(scope.now*1000).toISOString();
    if(evidence.contractSent)state=applyEvent(state,{event_id:'snapshot:sent',event:'contract_sent',occurred_at:stamp}).state;
    if(evidence.contractSigned)state=applyEvent(state,{event_id:'snapshot:csa',event:'contract_signed',occurred_at:stamp}).state;
    if(evidence.aiConsentSigned)state=applyEvent(state,{event_id:'snapshot:consent',event:'ai_consent_signed',occurred_at:stamp}).state;
-   state.documentsUnverified=relevant.some(x=>{const p=currentDocumentEvidence([x],details);return !p.contractSigned&&!p.aiConsentSigned});
-   state.confirmedContractSent=evidence.contractSent;state.confirmedContractSignature=evidence.contractSigned&&!state.documentsUnverified;
+   state.documentsUnverified=relevant.some(x=>documentNeedsReview(x,details));
+   state.confirmedContractSent=evidence.contractSent;state.confirmedContractSignature=evidence.contractSigned&&!state.documentsUnverified;state.confirmedAiConsent=evidence.aiConsentSigned&&!state.documentsUnverified;
   }
  }
  if(delivery&&state)state=applyEvent(state,{event_id:'projection:delivery',event:'site_delivered',occurred_at:new Date(0).toISOString()}).state;

@@ -7,11 +7,12 @@ import {syncLinkedContacts} from './deal-sync/contact-sync.mjs';
 import {lookupContactByEmail} from './deal-sync/contact-lookup.mjs';
 import {createLinkedContact} from './deal-sync/contact-create.mjs';
 import cabinet from './worker.mjs';
+import {sandboxReadToken,stagingEvidenceEnv,reconcileStagingEvidence} from './deal-sync/staging-evidence.mjs';
 
 const testClient='c0dec0de-0000-4000-8000-000000000003', testContact='70tfNs3vtvok3iiTqLgj';
 
 export default {
- async scheduled(_controller,env,ctx){ctx.waitUntil(refreshSandboxTokenIfDue(env,sandboxTokenStore(env.DB)))},
+ async scheduled(controller,env,ctx){ctx.waitUntil(refreshSandboxTokenIfDue(env,sandboxTokenStore(env.DB)));ctx.waitUntil(reconcileStagingEvidence(env,Math.floor(controller.scheduledTime/1000)))},
  async fetch(request,env){
   const path=new URL(request.url).pathname;
   if(path==='/oauth/staging'||path.startsWith('/oauth/staging/')){
@@ -24,7 +25,11 @@ export default {
     if(client?.company!=='Sandbox UI creation fixture'||client.email!=='peloni-ui-create-test@example.invalid')return new Response('Forbidden',{status:403});
    }
    const target=new URL(request.url);target.pathname=suffix;
-   const stageEnv={...env,CONTACT_CREATE_ENABLED:'true',CONTACT_SYNC_ENABLED:'false',SYNC_SCHEDULER_ENABLED:'false',HIGHLEVEL_API_TOKEN:env.SANDBOX_CONTACT_READ_TOKEN,HIGHLEVEL_WRITE_TOKEN:env.SANDBOX_CONTACT_WRITE_TOKEN};
+   // Evidence binding reads invoices/transactions/documents with the sealed sandbox OAuth token;
+   // every other cabinet route keeps the sandbox contact tokens. Test-mode evidence only.
+   const evidenceRoute=suffix==='/api/client-evidence-bind'||suffix==='/api/client-evidence-bind-status';
+   const readToken=evidenceRoute?await sandboxReadToken(env,Math.floor(Date.now()/1000)):null;
+   const stageEnv=stagingEvidenceEnv({...env,CONTACT_CREATE_ENABLED:'true',HIGHLEVEL_API_TOKEN:env.SANDBOX_CONTACT_READ_TOKEN,HIGHLEVEL_WRITE_TOKEN:env.SANDBOX_CONTACT_WRITE_TOKEN},readToken);
    const response=await cabinet.fetch(new Request(target,request),stageEnv);
    if(request.method==='GET'&&(suffix==='/'||suffix==='/clients.js')){
     let body=await response.text();body=body.replaceAll('/api/','/oauth/staging/api/').replaceAll('src="/clients.js"','src="/oauth/staging/clients.js"').replaceAll('b4RY8cIuenNge1EQfkVG','ib6lBdH2wHHOrNYybOEo');

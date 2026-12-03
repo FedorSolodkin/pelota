@@ -6,10 +6,8 @@ import {dealComplete} from './deal-sync/model.mjs';
 import {discoverInvoiceCandidates} from './deal-sync/invoice-discovery.mjs';
 import {lookupContactByEmail} from './deal-sync/contact-lookup.mjs';
 import {createLinkedContact} from './deal-sync/contact-create.mjs';
-import {fetchInvoice,fetchTransaction} from './deal-sync/ghl-read.mjs';
-import {verifiedInvoiceEvent} from './deal-sync/invoice-proof.mjs';
-import {transactionMatches} from './deal-sync/payment-snapshots.mjs';
 import {bindEvidence} from './deal-sync/bindings.mjs';
+import {evidenceLiveMode,evidenceModeName} from './deal-sync/evidence-mode.mjs';
 const json=(data,status=200)=>new Response(JSON.stringify(data),{status,headers:{'content-type':'application/json; charset=utf-8','cache-control':'no-store','x-content-type-options':'nosniff'}});
 const clean=(v,n)=>String(v??'').trim().slice(0,n);
 const uuid=()=>crypto.randomUUID();
@@ -21,24 +19,12 @@ function validate(vals){if(!vals[0])return 'Укажите название ко
 export async function clientsApi(req,env,user,data,url,now){
  const db=env.DB, path=url.pathname;
  const decision=await decisionsApi(req,env,user,data,url,now);if(decision)return decision;
- if(req.method==='GET'&&path==='/api/client-evidence-bind-status')return json({enabled:env.EVIDENCE_BINDING_ENABLED==='true'&&user===String(env.OWNER_EMAIL||'').toLowerCase()});
+ if(req.method==='GET'&&path==='/api/client-evidence-bind-status'){let mode=null;try{mode=evidenceModeName(evidenceLiveMode(env))}catch{}return json({enabled:mode!==null&&env.EVIDENCE_BINDING_ENABLED==='true'&&user===String(env.OWNER_EMAIL||'').toLowerCase(),evidence_mode:mode})};
  if(req.method==='POST'&&path==='/api/client-evidence-bind'){
   if(user!==String(env.OWNER_EMAIL||'').toLowerCase())return json({error:'Только владелец может подтверждать привязки'},403);
   if(env.EVIDENCE_BINDING_ENABLED!=='true')return json({error:'Привязка пока недоступна'},503);
   if(!validId(data?.clientId))return json({error:'Некорректная карточка'},400);
   try{return json(await bindEvidence(env,data,now,user));}catch{return json({error:'Не удалось подтвердить привязку. Проверьте карточку, запись HighLevel и существующие привязки.'},409)}
- }
- if(req.method==='GET'&&path==='/api/client-test-paid-invoice-check'){
-  if(user!==String(env.OWNER_EMAIL||'').toLowerCase())return json({error:'Недоступно'},403);
-  try{
-   const invoice=await fetchInvoice(env,'6b0fd6e09ac2380e3afe5f58');
-   if(invoice.liveMode!==false||Number(invoice.invoiceNumber)!==2||invoice.status!=='paid'||!/^[-A-Za-z0-9_]{1,100}$/.test(invoice.contactDetails?.id||''))return json({result:'fixture_mismatch'});
-   const candidates=await discoverInvoiceCandidates(env,invoice.contactDetails.id,{liveMode:false});
-   const matching=candidates.filter(x=>x.invoiceId===invoice._id);
-   const ids=matching[0]?.transactionIds||[];let invoice_proof=false,transaction_proof=false;
-   if(matching.length===1&&ids.length===1){const binding={invoice_id:invoice._id,transaction_id:ids[0],contact_id:invoice.contactDetails.id,package_type:'website',event:'deposit_paid',amount_cents:19675},scope={locationId:env.HIGHLEVEL_LOCATION_ID,liveMode:false};const tx=await fetchTransaction(env,ids[0]);invoice_proof=Boolean(verifiedInvoiceEvent(invoice,binding,scope));transaction_proof=transactionMatches(tx,binding,scope)}
-   return json({result:'checked',matching_invoices:matching.length,transaction_count:ids.length,invoice_proof,transaction_proof});
-  }catch{return json({result:'unavailable'},502)}
  }
  if(req.method==='GET'&&path==='/api/client-contact-create-status')return json({enabled:env.CONTACT_CREATE_ENABLED==='true'});
  if(req.method==='POST'&&path==='/api/client-contact-create'){
@@ -78,22 +64,24 @@ export async function clientsApi(req,env,user,data,url,now){
   const id=url.searchParams.get('id');if(!validId(id))return json({error:'Некорректный клиент'},400);
   const client=await db.prepare('SELECT highlevel_id,package_type FROM clients WHERE id=?').bind(id).first();
   if(!client)return json({error:'Клиент не найден'},404);
+  let mode;try{mode=Number(evidenceLiveMode(env))}catch{return json({error:'Режим сверки настроен неверно'},503)}
   const scope=[id,client.highlevel_id,client.package_type],tables=[['website','payment_snapshots'],['ai','subscription_snapshots'],['document','document_snapshots']];
   const entries=await Promise.all(tables.map(async([type,table])=>{
-   const result=await db.prepare(`SELECT status,checked_at,last_attempt,last_error,next_check_at FROM ${table} WHERE deal_id=? AND contact_id=? AND package_type=? AND live_mode=1 ORDER BY next_check_at LIMIT 50`).bind(...scope).all();
+   const result=await db.prepare(`SELECT status,checked_at,last_attempt,last_error,next_check_at FROM ${table} WHERE deal_id=? AND contact_id=? AND package_type=? AND live_mode=? ORDER BY next_check_at LIMIT 50`).bind(...scope,mode).all();
    return {type,items:result.results};
   }));
-  return json({sync_enabled:env.SYNC_SCHEDULER_ENABLED==='true',groups:entries});
+  return json({sync_enabled:env.SYNC_SCHEDULER_ENABLED==='true',evidence_mode:evidenceModeName(Boolean(mode)),groups:entries});
  }
  if(req.method==='GET'&&path==='/api/client-deal-streams'){
   const id=url.searchParams.get('id');if(!validId(id))return json({error:'Некорректный клиент'},400);
   const client=await db.prepare('SELECT highlevel_id,package_type FROM clients WHERE id=?').bind(id).first();
   if(!client)return json({error:'Клиент не найден'},404);
   if(!client.highlevel_id)return json({streams:null,reason:'Контакт HighLevel не привязан'});
-  const state=await projectContact(db,client.highlevel_id,{dealId:id,packageType:client.package_type,now});
-  if(!state)return json({streams:null,reason:'Подтверждённых событий пока нет'});
+  let liveMode;try{liveMode=evidenceLiveMode(env)}catch{return json({error:'Режим сверки настроен неверно'},503)}
+  const state=await projectContact(db,client.highlevel_id,{dealId:id,packageType:client.package_type,now,liveMode});
+  if(!state)return json({streams:null,reason:'Подтверждённых событий пока нет',evidence_mode:evidenceModeName(liveMode)});
   const {seen,...streams}=state;
-  return json({streams,complete:dealComplete(state,client.package_type)});
+  return json({streams,complete:dealComplete(state,client.package_type),evidence_mode:evidenceModeName(liveMode)});
  }
  if(req.method==='GET'&&path==='/api/client-stages')return json({stages});
  if(req.method==='GET'&&path==='/api/clients'){

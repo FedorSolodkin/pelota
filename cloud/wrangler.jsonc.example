@@ -22,6 +22,13 @@
     "HIGHLEVEL_LOCATION_ID": "REPLACE_ME",
     "SYNC_SCHEDULER_ENABLED": "REPLACE_ME",
     "CONTACT_SYNC_ENABLED": "REPLACE_ME",
-    "CONTACT_CREATE_ENABLED": "REPLACE_ME"
+    "CONTACT_CREATE_ENABLED": "REPLACE_ME",
+    // Production: leave EVIDENCE_MODE unset (live). Only a separate staging Worker may use "test".
+    // "EVIDENCE_MODE": "test",
+    "EVIDENCE_BINDING_ENABLED": "false",
+    // Manager actions start HighLevel workflows (contracts, invoices, emails). Keep disabled
+    // until each action is approved; then list approved actions explicitly.
+    "GHL_DECISIONS_ENABLED": "false",
+    "GHL_DECISIONS_ALLOWED": ""
   }
 }

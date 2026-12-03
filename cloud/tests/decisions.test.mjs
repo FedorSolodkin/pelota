@@ -7,7 +7,7 @@ function fixture(){
  const sql=new DatabaseSync(':memory:');for(const file of ['schema.sql','clients-schema.sql','deal-sync/decisions-schema.sql','deal-sync/schema.sql'])sql.exec(readFileSync(new URL('../'+file,import.meta.url),'utf8'));
  const db={prepare(q){const stmt=sql.prepare(q);return {bind(...args){return {async first(){return stmt.get(...args)||null},async run(){return {meta:{changes:Number(stmt.run(...args).changes)}}},_exec(){return {meta:{changes:Number(stmt.run(...args).changes)}}}}}}},async batch(stmts){sql.exec('BEGIN');try{const result=stmts.map(s=>s._exec());sql.exec('COMMIT');return result}catch(e){sql.exec('ROLLBACK');throw e}}};
  const id='00000000-0000-4000-8000-000000000001';sql.prepare("INSERT INTO clients(id,company,highlevel_id,package_type,owner,reserved_until,created_at,updated_at) VALUES(?,'Test','abc','webai','manager',2000,1,1)").run(id);
- const env={DB:db,HIGHLEVEL_API_TOKEN:'read',HIGHLEVEL_WRITE_TOKEN:'write',HIGHLEVEL_LOCATION_ID:'loc',GHL_DECISIONS_ENABLED:'true'};
+ const env={DB:db,HIGHLEVEL_API_TOKEN:'read',HIGHLEVEL_WRITE_TOKEN:'write',HIGHLEVEL_LOCATION_ID:'loc',GHL_DECISIONS_ENABLED:'true',GHL_DECISIONS_ALLOWED:'website_agreed,webai_agreed,website_approved,ai_continue,ai_decline,ai_off_confirmed'};
  const req=async(path,data,now=1000,user='manager')=>{let u=new URL('https://example.test/api/client-decision-'+path);let res=await decisionsApi(new Request(u,{method:'POST'}),env,user,{id,...data},u,now);return {status:res.status,...await res.json()}};
  return {sql,env,req,id};
 }
@@ -64,4 +64,23 @@ test('a tag added concurrently or a response without attribution is not recorded
   globalThis.fetch=async(_url,opt)=>{if(opt.method==='POST'){posts++;return Response.json(body,{status:201})}return Response.json({contact:contact()})};
   try{const p=await req('preview',{action:'webai_agreed'});assert.equal((await req('confirm',{decision_id:p.decision_id})).status,502);assert.equal(sql.prepare('SELECT status FROM deal_decisions').get().status,'uncertain');assert.equal(sql.prepare('SELECT count(*) n FROM deal_sync_events').get().n,0);assert.equal((await req('preview',{action:'ai_continue'})).status,409);assert.equal(posts,1)}finally{globalThis.fetch=original}
  }
+});
+
+test('only individually approved actions can be previewed, without any HighLevel request',async()=>{
+ const {req,env,sql}=fixture(),original=globalThis.fetch;let calls=0;globalThis.fetch=async()=>{calls++;return Response.json({contact:contact()})};
+ try{
+  env.GHL_DECISIONS_ALLOWED='website_agreed';
+  const r=await req('preview',{action:'webai_agreed'});assert.equal(r.status,403);
+  delete env.GHL_DECISIONS_ALLOWED;assert.equal((await req('preview',{action:'ai_off_confirmed'})).status,403);
+  assert.equal(calls,0);assert.equal(sql.prepare('SELECT count(*) n FROM deal_decisions').get().n,0);
+ }finally{globalThis.fetch=original}
+});
+test('revoking an action between preview and confirmation sends nothing and expires the preview',async()=>{
+ const {req,env,sql}=fixture(),original=globalThis.fetch;let posts=0;
+ globalThis.fetch=async(url,opt)=>{if(opt?.method==='POST'){posts++;return Response.json({tags:['peloni-deal-webai-agreed'],tagsAdded:['peloni-deal-webai-agreed']})}return Response.json({contact:contact()})};
+ try{
+  env.GHL_DECISIONS_ALLOWED='webai_agreed';const p=await req('preview',{action:'webai_agreed'});assert.equal(p.status,200);
+  env.GHL_DECISIONS_ALLOWED='';const c=await req('confirm',{decision_id:p.decision_id});assert.equal(c.status,403);
+  assert.equal(posts,0);assert.equal(sql.prepare('SELECT status FROM deal_decisions').get().status,'expired');
+ }finally{globalThis.fetch=original}
 });

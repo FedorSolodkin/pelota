@@ -9,8 +9,9 @@ export async function refreshSubscriptionSnapshot(env,id,liveMode,now){
  const result=await db.prepare('UPDATE subscription_snapshots SET status=?,checked_at=? WHERE subscription_id=? AND live_mode=? AND revision=?').bind(status,now,id,Number(liveMode),row.revision).run();
  return {status:result.meta.changes?status:'superseded'};
 }
-export function currentSubscriptionEvidence(rows,{dealId,contactId,packageType,now,maxAge=900}){
- if(!dealId||!contactId||!['ai','webai'].includes(packageType)||!Number.isInteger(now)||!Number.isInteger(maxAge)||maxAge<=0)throw Error('invalid evidence scope');
+export function currentSubscriptionEvidence(rows,{dealId,contactId,packageType,now,maxAge=900,liveMode=true}){
+ if(!dealId||!contactId||!['ai','webai'].includes(packageType)||!Number.isInteger(now)||!Number.isInteger(maxAge)||maxAge<=0||typeof liveMode!=='boolean')throw Error('invalid evidence scope');
+ const mode=Number(liveMode);
  const cents={ai:49900,webai:44900}[packageType];
- return rows.some(r=>r.deal_id===dealId&&r.contact_id===contactId&&r.package_type===packageType&&r.amount_cents===cents&&r.live_mode===1&&r.status==='confirmed'&&r.last_error==null&&Number.isInteger(r.checked_at)&&r.checked_at<=now&&now-r.checked_at<=maxAge);
+ return rows.some(r=>r.deal_id===dealId&&r.contact_id===contactId&&r.package_type===packageType&&r.amount_cents===cents&&r.live_mode===mode&&r.status==='confirmed'&&r.last_error==null&&Number.isInteger(r.checked_at)&&r.checked_at<=now&&now-r.checked_at<=maxAge);
 }
