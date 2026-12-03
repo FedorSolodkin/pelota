@@ -93,6 +93,59 @@ test('test mode: a sent contract is shown as sent and awaiting signature, then s
  }finally{hl.restore()}
 });
 
+test('one deal progresses from operator approval to signed contract and confirmed deposit',async()=>{
+ const {env,api,sql}=setup('test'),hl=highLevel();
+ const evidenceFetch=globalThis.fetch;
+ const sentTags=[];
+ Object.assign(env,{GHL_DECISIONS_ENABLED:'true',GHL_DECISIONS_ALLOWED:'website_agreed',HIGHLEVEL_WRITE_TOKEN:'mock-write'});
+ globalThis.fetch=async (url,options)=>{
+  const path=new URL(url).pathname;
+  if(path==='/contacts/'+CONTACT){
+   return Response.json({contact:{id:CONTACT,locationId:'loc',firstName:'Test',lastName:'Client',email:'client@example.invalid',dnd:false,tags:[...sentTags]}});
+  }
+  if(path==='/contacts/'+CONTACT+'/tags'){
+   assert.equal(options.method,'POST');
+   assert.deepEqual(JSON.parse(options.body),{tags:['peloni-deal-website-agreed']});
+   sentTags.push('peloni-deal-website-agreed');
+   return Response.json({tags:[...sentTags],tagsAdded:[...sentTags]});
+  }
+  return evidenceFetch(url,options);
+ };
+ try{
+  const path='/api/client-deal-streams?id='+DEAL;
+  const preview=await api('/api/client-decision-preview',{id:DEAL,action:'website_agreed'},1000);
+  assert.match(preview.preview.effect,/OPS-01/);
+  assert.equal(sentTags.length,0);
+  const confirm={id:DEAL,decision_id:preview.decision_id};
+  assert.equal((await api('/api/client-decision-confirm',confirm,1001)).ok,true);
+  assert.equal((await api('/api/client-decision-confirm',confirm,1002)).status,409);
+  assert.equal(sentTags.length,1);
+  assert.equal((await api(path,null,1002)).streams.website,'agreed');
+
+  const document={clientId:DEAL,version:1,kind:'document',documentId:'csa',documentName:hl.state.doc.name,liveMode:false,attested:true};
+  assert.equal((await api('/api/client-evidence-bind',document,1003)).status,'pending');
+  await reconcileDuePayments(env,1004);
+  let card=await api(path,null,1005);
+  assert.equal(card.streams.confirmedContractSent,true);
+  assert.equal(card.streams.confirmedContractSignature,false);
+  hl.state.doc={...hl.state.doc,status:'completed',recipients:[{id:'r1',role:'signer',hasCompleted:true,signedDate:'2026-12-02T00:00:00Z'}]};
+  await reconcileDuePayments(env,1700);
+
+  assert.equal((await bindInvoice(api)).status,'pending');
+  card=await api(path,null,1701);
+  assert.equal(card.streams.confirmedContractSignature,true);
+  assert.equal(card.streams.confirmedDeposit,false);
+  await reconcileDuePayments(env,1702);
+  card=await api(path,null,1703);
+  assert.equal(card.evidence_mode,'test');
+  assert.equal(card.streams.confirmedContractSignature,true);
+  assert.equal(card.streams.confirmedDeposit,true);
+  assert.equal(card.streams.confirmedWebsitePayment,false);
+  assert.equal(card.complete,false);
+  assert.equal(hl.state.writes,0);
+ }finally{hl.restore();sql.close()}
+});
+
 test('production mode never binds, reconciles or displays test-mode records',async()=>{
  const {sql,env,api}=setup(undefined),hl=highLevel();
  try{

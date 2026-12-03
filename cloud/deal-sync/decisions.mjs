@@ -79,5 +79,5 @@ export async function decisionsApi(req,env,user,data,url,now){
    if(saved[0].meta.changes!==1||saved[1].meta.changes!==1)throw Error('journal not saved');
   }else await db.prepare("UPDATE deal_decisions SET status='done',updated_at=? WHERE id=? AND status='sending'").bind(now,decision.id).run();
  }catch{return json({error:'Метка могла быть добавлена, но журнал не сохранён. Проверьте HighLevel; повтор заблокирован.'},502)}
- return json({ok:true,message:'Метка добавлена в HighLevel',tag:p.tag});
+ return json({ok:true,message:'Действие передано в HighLevel. Отправку письма или документа проверьте в истории процесса.',tag:p.tag});
 }
