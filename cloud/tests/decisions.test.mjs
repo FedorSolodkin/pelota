@@ -84,3 +84,24 @@ test('revoking an action between preview and confirmation sends nothing and expi
   assert.equal(posts,0);assert.equal(sql.prepare('SELECT status FROM deal_decisions').get().status,'expired');
  }finally{globalThis.fetch=original}
 });
+
+test('sandbox confirmation rejects ordinary addresses and never writes to HighLevel',async()=>{
+ const {env,req,sql}=fixture(), original=globalThis.fetch;
+ let email='sales@example.com',writes=0;
+ Object.assign(env,{GHL_DECISIONS_SIMULATED:'true',HIGHLEVEL_WRITE_TOKEN:undefined});
+ globalThis.fetch=async(_url,options)=>{
+  if(options.method==='POST')writes++;
+  return Response.json({contact:{...contact(),email}});
+ };
+ try{
+  assert.equal((await req('preview',{action:'webai_agreed'})).status,403);
+  email='sales@example.invalid';
+  const preview=await req('preview',{action:'webai_agreed'});
+  assert.equal(preview.status,200);
+  const input={decision_id:preview.decision_id};
+  assert.equal((await req('confirm',input)).simulated,true);
+  assert.equal((await req('confirm',input)).status,409);
+  assert.equal(sql.prepare("SELECT count(*) n FROM deal_decisions WHERE status='done'").get().n,1);
+  assert.equal(writes,0);
+ }finally{globalThis.fetch=original;sql.close()}
+});

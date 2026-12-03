@@ -30,6 +30,14 @@ export default {
    const evidenceRoute=['/api/client-evidence-bind','/api/client-evidence-bind-status','/api/client-invoice-candidates'].includes(suffix);
    const readToken=evidenceRoute?await sandboxReadToken(env,Math.floor(Date.now()/1000)):null;
    const stageEnv=stagingEvidenceEnv({...env,CONTACT_CREATE_ENABLED:'true',HIGHLEVEL_API_TOKEN:env.SANDBOX_CONTACT_READ_TOKEN,HIGHLEVEL_WRITE_TOKEN:env.SANDBOX_CONTACT_WRITE_TOKEN},readToken);
+   if(suffix==='/api/client-decisions'||suffix.startsWith('/api/client-decision-')){
+    Object.assign(stageEnv,{
+     GHL_DECISIONS_SIMULATED:'true',
+     GHL_DECISIONS_ENABLED:'true',
+     GHL_DECISIONS_ALLOWED:'website_agreed,webai_agreed,website_approved',
+     HIGHLEVEL_WRITE_TOKEN:undefined,
+    });
+   }
    const response=await cabinet.fetch(new Request(target,request),stageEnv);
    const cabinetScripts=['/clients.js','/analytics.js','/deliverables.js'];
    if(request.method==='GET'&&response.ok&&(suffix==='/'||cabinetScripts.includes(suffix))){
