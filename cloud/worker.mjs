@@ -1,3 +1,5 @@
+import {deliverablesApi} from './deliverables.mjs';
+import {analyticsApi} from './analytics.mjs';
 import {clientsApi} from './clients-api.mjs';
 import {reconcileDuePayments} from './deal-sync/scheduler.mjs';
 import {syncLinkedContacts} from './deal-sync/contact-sync.mjs';
@@ -16,11 +18,14 @@ export default {async scheduled(controller,env,ctx){
 },async fetch(req,env){const url=new URL(req.url);const user=await identity(req,env);if(!user)return json({error:'Требуется авторизация Cloudflare Access'},401);if(!url.pathname.startsWith('/api/')){const asset=await env.ASSETS.fetch(req);const headers=new Headers(asset.headers);headers.set('cache-control','no-store');return new Response(asset.body,{status:asset.status,statusText:asset.statusText,headers})}
  if(req.method==='POST'&&req.headers.get('Origin')!==url.origin)return json({error:'Недопустимый источник запроса'},403);
  const db=env.DB,now=Math.floor(Date.now()/1000);
+ const analytics=await analyticsApi(req,env,user,url);if(analytics)return analytics;
+ if(req.method==='GET'){const d=await deliverablesApi(req,env,user,null,url,now);if(d)return d;}
  if(req.method==='GET'&&url.pathname==='/api/me')return json({username:user,csrf:'access',isOwner:user===String(env.OWNER_EMAIL||'').toLowerCase()});
  if(req.method==='GET'&&url.pathname==='/api/stats'){const [r,w,c]=await Promise.all([db.prepare("SELECT count(*) n FROM leads WHERE status IN ('ready','retry') AND available_at<=? AND (reserved_until IS NULL OR reserved_until<=?)").bind(now,now).first(),db.prepare("SELECT count(*) n FROM leads WHERE status='retry' AND available_at>?").bind(now).first(),db.prepare('SELECT result,count(*) n FROM calls GROUP BY result').all()]);return json({ready:r.n,waiting:w.n,counts:Object.fromEntries(c.results.map(x=>[x.result,x.n]))})}
  if(req.method==='GET' && url.pathname.startsWith('/api/client')){const response=await clientsApi(req,env,user,null,url,now);if(response)return response;}
  if(req.method!=='POST')return json({error:'Не найдено'},404);
  let data;try{if(Number(req.headers.get('content-length')||0)>1000000)return json({error:'Слишком большой запрос'},413);data=await req.json()}catch{return json({error:'Некорректный запрос'},400)}
+ {const d=await deliverablesApi(req,env,user,data,url,now);if(d)return d;}
  if(url.pathname.startsWith('/api/client')){const response=await clientsApi(req,env,user,data,url,now);if(response)return response;}
  if(url.pathname==='/api/next'){const lead=await db.prepare("UPDATE leads SET reserved_by=?,reserved_until=? WHERE id=(SELECT id FROM leads WHERE status IN ('ready','retry') AND ((reserved_by=? AND reserved_until>?) OR (available_at<=? AND (reserved_until IS NULL OR reserved_until<=?))) ORDER BY CASE WHEN reserved_by=? AND reserved_until>? THEN 0 ELSE 1 END,available_at,id LIMIT 1) RETURNING *").bind(user,now+1800,user,now,now,now,user,now).first();return json({lead})}
  if(url.pathname==='/api/result'){if(!['connected','no_answer','declined','do_not_call','invalid'].includes(data.result)||!Number.isInteger(data.lead_id))return json({error:'Некорректный результат'},400);let id=crypto.randomUUID();let note=String(data.note||'').slice(0,2000);let st=data.result==='no_answer'?'retry':data.result;let res=await db.batch([db.prepare('INSERT INTO calls(lead_id,operator,result,note,created_at,request_id) SELECT id,?,?,?,?,? FROM leads WHERE id=? AND reserved_by=? AND reserved_until>?').bind(user,data.result,note,now,id,data.lead_id,user,now),db.prepare('UPDATE leads SET status=?,available_at=?,reserved_by=NULL,reserved_until=NULL WHERE id=? AND EXISTS (SELECT 1 FROM calls WHERE request_id=?)').bind(st,st==='retry'?now+1800:0,data.lead_id,id)]);if(!res[0].meta.changes)return json({error:'Время работы с карточкой истекло'},409);return json({ok:true})}
