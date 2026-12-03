@@ -1,0 +1,27 @@
+{
+  "name": "peloni-operator-cabinet",
+  "main": "worker.mjs",
+  "account_id": "YOUR_CLOUDFLARE_ACCOUNT_ID",
+  "compatibility_date": "2026-11-15",
+  "assets": {
+    "directory": "./public",
+    "binding": "ASSETS",
+    "run_worker_first": true
+  },
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "peloni-operator-cabinet",
+      "database_id": "YOUR_D1_DATABASE_ID"
+    }
+  ],
+  "vars": {
+    "ACCESS_TEAM_DOMAIN": "REPLACE_ME",
+    "ACCESS_AUD": "REPLACE_ME",
+    "OWNER_EMAIL": "REPLACE_ME",
+    "HIGHLEVEL_LOCATION_ID": "REPLACE_ME",
+    "SYNC_SCHEDULER_ENABLED": "REPLACE_ME",
+    "CONTACT_SYNC_ENABLED": "REPLACE_ME",
+    "CONTACT_CREATE_ENABLED": "REPLACE_ME"
+  }
+}

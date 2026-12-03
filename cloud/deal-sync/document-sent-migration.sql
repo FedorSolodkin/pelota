@@ -1,0 +1,1 @@
+ALTER TABLE document_snapshots ADD COLUMN sent INTEGER NOT NULL DEFAULT 0 CHECK(sent IN (0,1));

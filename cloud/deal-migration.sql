@@ -1,0 +1,1 @@
+ALTER TABLE clients ADD COLUMN package_type TEXT NOT NULL DEFAULT '';

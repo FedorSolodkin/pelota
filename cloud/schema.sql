@@ -1,0 +1,4 @@
+CREATE TABLE IF NOT EXISTS leads (id INTEGER PRIMARY KEY, name TEXT NOT NULL, phone TEXT NOT NULL, address TEXT NOT NULL DEFAULT '', website TEXT NOT NULL DEFAULT '', maps TEXT NOT NULL DEFAULT '', details TEXT NOT NULL DEFAULT '', source_id TEXT NOT NULL DEFAULT '', identity TEXT NOT NULL UNIQUE, status TEXT NOT NULL DEFAULT 'ready', available_at INTEGER NOT NULL DEFAULT 0, reserved_by TEXT, reserved_until INTEGER);
+CREATE TABLE IF NOT EXISTS calls (id INTEGER PRIMARY KEY, lead_id INTEGER NOT NULL REFERENCES leads(id), operator TEXT NOT NULL, result TEXT NOT NULL, note TEXT NOT NULL DEFAULT '', created_at INTEGER NOT NULL, request_id TEXT NOT NULL UNIQUE);
+CREATE INDEX IF NOT EXISTS leads_queue ON leads(status,available_at,reserved_until,id);
+CREATE INDEX IF NOT EXISTS calls_result ON calls(result);

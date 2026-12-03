@@ -1,0 +1,12 @@
+.env
+.env.*
+.dev.vars*
+.wrangler/
+__pycache__/
+*.pyc
+*.sqlite*
+*.db
+private_backups/
+operator-*.sql
+cloud/wrangler.jsonc
+cloud/wrangler.webhook-test.jsonc
