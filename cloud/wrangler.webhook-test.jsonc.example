@@ -23,6 +23,9 @@
     "TEST_COMPANY_ID": "REPLACE_ME",
     "OAUTH_CLIENT_ID": "REPLACE_ME",
     "TEST_APP_ID": "REPLACE_ME",
-    "OAUTH_INSTALL_URL": "REPLACE_ME"
+    "OAUTH_INSTALL_URL": "REPLACE_ME",
+    // Reconcile bound test-mode invoices/subscriptions/documents with the sealed sandbox
+    // read token on each cron run. Requires a cron trigger and the snapshot tables in this D1.
+    "STAGING_EVIDENCE_SYNC": "false"
   }
 }

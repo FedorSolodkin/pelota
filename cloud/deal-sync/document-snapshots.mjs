@@ -8,9 +8,21 @@ export async function refreshDocumentSnapshot(env,id,liveMode,now){
  const result=await db.prepare('UPDATE document_snapshots SET status=?,sent=?,checked_at=? WHERE document_id=? AND live_mode=? AND revision=?').bind(status,sent,now,id,Number(liveMode),row.revision).run();
  return {status:result.meta.changes?status:'superseded',sent:Boolean(result.meta.changes&&sent)};
 }
-export function currentDocumentEvidence(rows,{dealId,contactId,packageType,now,maxAge=900}){
- if(!dealId||!contactId||!['website','webai','ai'].includes(packageType)||!Number.isInteger(now)||!Number.isInteger(maxAge)||maxAge<=0)throw Error('invalid evidence scope');
- const valid=rows.filter(r=>r.deal_id===dealId&&r.contact_id===contactId&&r.package_type===packageType&&r.live_mode===1&&r.status==='confirmed'&&r.last_error==null&&Number.isInteger(r.checked_at)&&r.checked_at<=now&&now-r.checked_at<=maxAge);
- const sent=rows.some(r=>r.deal_id===dealId&&r.contact_id===contactId&&r.package_type===packageType&&r.kind==='csa'&&r.live_mode===1&&r.sent===1&&r.last_error==null&&Number.isInteger(r.checked_at)&&r.checked_at<=now&&now-r.checked_at<=maxAge);
+const fresh=(r,now,maxAge)=>r.last_error==null&&Number.isInteger(r.checked_at)&&r.checked_at<=now&&now-r.checked_at<=maxAge;
+export function currentDocumentEvidence(rows,{dealId,contactId,packageType,now,maxAge=900,liveMode=true}){
+ if(!dealId||!contactId||!['website','webai','ai'].includes(packageType)||!Number.isInteger(now)||!Number.isInteger(maxAge)||maxAge<=0||typeof liveMode!=='boolean')throw Error('invalid evidence scope');
+ const mode=Number(liveMode),scoped=rows.filter(r=>r.deal_id===dealId&&r.contact_id===contactId&&r.package_type===packageType&&r.live_mode===mode&&fresh(r,now,maxAge));
+ const valid=scoped.filter(r=>r.status==='confirmed');
+ const sent=scoped.some(r=>r.kind==='csa'&&(r.sent===1||r.status==='confirmed'));
  return {contractSent:packageType!=='ai'&&sent,contractSigned:packageType!=='ai'&&valid.some(r=>r.kind==='csa'),aiConsentSigned:packageType!=='website'&&valid.some(r=>r.kind==='ai_authorization')};
+}
+// A fresh, error-free snapshot of a document that is still sent/viewed but not
+// yet signed is the normal waiting state, not a discrepancy. Everything else
+// that is not a fresh confirmation (unknown, stale, failed lookup, deleted,
+// expired, voided or re-linked document) requires review and blocks any
+// signature confirmation for the deal.
+export function documentNeedsReview(row,{now,maxAge=900}){
+ if(!fresh(row,now,maxAge))return true;
+ if(row.status==='confirmed')return false;
+ return !(row.status==='not_confirmed'&&row.sent===1);
 }

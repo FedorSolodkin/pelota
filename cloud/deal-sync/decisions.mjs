@@ -2,6 +2,10 @@ import {previewAction} from './actions.mjs';
 import {eventFingerprint} from './store.mjs';
 const json=(body,status=200)=>new Response(JSON.stringify(body),{status,headers:{'content-type':'application/json; charset=utf-8','cache-control':'no-store'}});
 const validId=s=>typeof s==='string'&&/^[a-f0-9-]{36}$/.test(s);
+// Each action starts a HighLevel workflow that emails a client, sends a contract
+// or an invoice. Enabling decisions is not enough: every action must also be
+// approved individually, e.g. GHL_DECISIONS_ALLOWED="website_agreed,webai_agreed".
+export function allowedDecisions(env){return new Set(String(env.GHL_DECISIONS_ALLOWED||'').split(',').map(x=>x.trim()).filter(Boolean))}
 async function contactFor(env,id){
  const response=await fetch('https://services.leadconnectorhq.com/contacts/'+encodeURIComponent(id),{headers:{Authorization:'Bearer '+env.HIGHLEVEL_API_TOKEN,Version:'2021-07-28',Accept:'application/json'},signal:AbortSignal.timeout(10000)});
  if(!response.ok)throw Error('Не удалось проверить контакт HighLevel');
@@ -17,11 +21,12 @@ export async function decisionsApi(req,env,user,data,url,now){
  if(req.method==='GET'&&url.pathname==='/api/client-decisions'){
   const id=url.searchParams.get('id');if(!validId(id))return json({error:'Некорректный клиент'},400);
   const rows=await env.DB.prepare('SELECT action,actor,status,created_at,updated_at FROM deal_decisions WHERE client_id=? ORDER BY created_at DESC LIMIT 50').bind(id).all();
-  return json({decisions:rows.results,enabled:env.GHL_DECISIONS_ENABLED==='true'});
+  return json({decisions:rows.results,enabled:env.GHL_DECISIONS_ENABLED==='true',allowed:env.GHL_DECISIONS_ENABLED==='true'?[...allowedDecisions(env)]:[]});
  }
  if(req.method!=='POST'||!['/api/client-decision-preview','/api/client-decision-confirm','/api/client-decision-cancel'].includes(url.pathname))return null;
  if(env.GHL_DECISIONS_ENABLED!=='true')return json({error:'Действия HighLevel временно недоступны: проверка процессов ещё не завершена'},503);
  if(!env.HIGHLEVEL_API_TOKEN||!env.HIGHLEVEL_WRITE_TOKEN||!env.HIGHLEVEL_LOCATION_ID)return json({error:'Действия HighLevel не настроены'},503);
+ if(url.pathname.endsWith('preview')&&!allowedDecisions(env).has(data?.action))return json({error:'Это действие ещё не согласовано для отправки в HighLevel'},403);
  if(!validId(data?.id))return json({error:'Некорректный клиент'},400);
  const db=env.DB;
  const client=await db.prepare('SELECT * FROM clients WHERE id=? AND owner=? AND reserved_until>?').bind(data.id,user,now).first();
@@ -46,6 +51,7 @@ export async function decisionsApi(req,env,user,data,url,now){
  const decision=await db.prepare("SELECT * FROM deal_decisions WHERE id=? AND client_id=? AND actor=? AND status='pending' AND expires_at>?").bind(data.decision_id,client.id,user,now).first();
  if(!decision)return json({error:'Подтверждение истекло или уже использовано'},409);
  if(decision.client_version!==client.updated_at||decision.contact_id!==client.highlevel_id)return json({error:'Карточка изменилась. Подготовьте новое действие'},409);
+ if(!allowedDecisions(env).has(decision.action)){await db.prepare("UPDATE deal_decisions SET status='expired',updated_at=? WHERE id=? AND status='pending'").bind(now,decision.id).run();return json({error:'Это действие больше не согласовано для отправки в HighLevel'},403)}
  let p;try{p=snapshot(client,await contactFor(env,client.highlevel_id),decision.action)}catch(e){return json({error:e.message||'Не удалось проверить контакт'},400)}
  if(JSON.stringify(p)!==decision.preview)return json({error:'Данные контакта изменились. Подготовьте новое действие'},409);
  const claim=await db.prepare("UPDATE deal_decisions SET status='sending',updated_at=? WHERE id=? AND status='pending' AND expires_at>? AND EXISTS (SELECT 1 FROM clients WHERE id=? AND owner=? AND reserved_until>? AND updated_at=? AND highlevel_id=?)").bind(now,decision.id,now,client.id,user,now,decision.client_version,decision.contact_id).run();

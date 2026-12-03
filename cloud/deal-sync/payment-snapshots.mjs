@@ -24,8 +24,9 @@ export async function refreshPaymentSnapshot(env,invoiceId,liveMode,now){
  return {status:result.meta.changes?status:'superseded'};
 }
 // A stale, failed, in-flight, or test observation must never prove a live payment.
-export function currentPaymentEvidence(rows,{dealId,contactId,packageType,now,maxAge=900}){
- if(!dealId||!contactId||!['website','webai'].includes(packageType)||!Number.isInteger(now)||!Number.isInteger(maxAge)||maxAge<=0)throw Error('invalid evidence scope');
- const active=rows.filter(r=>r.deal_id===dealId&&r.contact_id===contactId&&r.package_type===packageType&&expectedInvoiceAmount(packageType,r.event)!==null&&r.amount_cents===expectedInvoiceAmount(packageType,r.event)&&r.live_mode===1&&r.status==='confirmed'&&r.last_error==null&&Number.isInteger(r.checked_at)&&r.checked_at<=now&&now-r.checked_at<=maxAge);
+export function currentPaymentEvidence(rows,{dealId,contactId,packageType,now,maxAge=900,liveMode=true}){
+ if(!dealId||!contactId||!['website','webai'].includes(packageType)||!Number.isInteger(now)||!Number.isInteger(maxAge)||maxAge<=0||typeof liveMode!=='boolean')throw Error('invalid evidence scope');
+ const mode=Number(liveMode);
+ const active=rows.filter(r=>r.deal_id===dealId&&r.contact_id===contactId&&r.package_type===packageType&&expectedInvoiceAmount(packageType,r.event)!==null&&r.amount_cents===expectedInvoiceAmount(packageType,r.event)&&r.live_mode===mode&&r.status==='confirmed'&&r.last_error==null&&Number.isInteger(r.checked_at)&&r.checked_at<=now&&now-r.checked_at<=maxAge);
  return {depositPaid:active.some(r=>r.event==='deposit_paid'||r.event==='full_paid'),websitePaid:active.some(r=>r.event==='final_paid'||r.event==='full_paid')};
 }

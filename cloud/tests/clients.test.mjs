@@ -16,23 +16,12 @@ db.exec(readFileSync(new URL('../deal-sync/contact-sync.sql',import.meta.url),'u
 db.exec(readFileSync(new URL('../deal-sync/contact-create.sql',import.meta.url),'utf8'));
 const env={DB:{prepare(sql){const stmt=db.prepare(sql);return {async all(){return {results:stmt.all()}},bind(...args){return {async first(){return stmt.get(...args)||null},async all(){return {results:stmt.all(...args)}},async run(){return {meta:{changes:Number(stmt.run(...args).changes)}}},_exec(){const r=stmt.run(...args);return {meta:{changes:Number(r.changes)}}}}}}},async batch(stmts){db.exec('BEGIN');try{let out=stmts.map(s=>s._exec());db.exec('COMMIT');return out}catch(e){db.exec('ROLLBACK');throw e}}}};
 async function request(path,data,user='one@example.com',now=1000){const url=new URL('https://operators.peloni.us'+path);let req=new Request(url,{method:data?'POST':'GET'});const res=await clientsApi(req,env,user,data,url,now);return {status:res.status,...await res.json()}}
-test('paid invoice diagnostic is restricted to owner',async()=>{env.OWNER_EMAIL='owner@example.com';try{assert.equal((await request('/api/client-test-paid-invoice-check')).status,403)}finally{delete env.OWNER_EMAIL}});
+test('temporary paid-invoice diagnostic route is removed and makes no HighLevel request',async()=>{const original=globalThis.fetch;let calls=0;globalThis.fetch=async()=>{calls++;return Response.json({})};env.OWNER_EMAIL='owner@example.com';try{const url=new URL('https://operators.peloni.us/api/client-test-paid-invoice-check');const res=await clientsApi(new Request(url),env,'owner@example.com',null,url,1000);assert.equal(res,null);assert.equal(calls,0)}finally{globalThis.fetch=original;delete env.OWNER_EMAIL}});
 test('evidence binding is restricted to owner and disabled until explicitly enabled',async()=>{
  env.OWNER_EMAIL='owner@example.com';try{
   assert.equal((await request('/api/client-evidence-bind',{clientId:'11111111-1111-4111-8111-111111111111'})).status,403);
   assert.equal((await request('/api/client-evidence-bind',{clientId:'11111111-1111-4111-8111-111111111111'},'owner@example.com')).status,503);
  }finally{delete env.OWNER_EMAIL}
-});
-test('paid invoice diagnostic reads only the test fixture and reports independent proof results',async()=>{
- const original=globalThis.fetch,id='6b0fd6e09ac2380e3afe5f58',contact='fixture-contact';let requests=[];
- const invoice={_id:id,invoiceNumber:2,contactDetails:{id:contact},altType:'location',altId:'sandbox',liveMode:false,status:'paid',currency:'USD',amountPaid:196.75,total:196.75,amountDue:0,updatedAt:'2026-12-03T00:00:00Z'};
- const tx={_id:'tx',entityType:'invoice',entityId:id,entitySource:{type:'invoice',id},contactId:contact,altType:'location',altId:'sandbox',liveMode:false,status:'succeeded',currency:'USD',amount:196.75,amountRefunded:0};
- Object.assign(env,{OWNER_EMAIL:'owner@example.com',HIGHLEVEL_API_TOKEN:'fixture-token',HIGHLEVEL_LOCATION_ID:'sandbox'});
- try{
-  globalThis.fetch=async(url,options)=>{const u=new URL(url);requests.push(u.pathname);assert.equal(options.method,undefined);if(u.pathname==='/invoices/'+id)return Response.json(invoice);if(u.pathname==='/invoices/')return Response.json({invoices:[invoice],total:1});if(u.pathname==='/payments/transactions')return Response.json({data:[tx],totalCount:1});if(u.pathname==='/payments/transactions/tx')return Response.json(tx);throw Error('unexpected path')};
-  let result=await request('/api/client-test-paid-invoice-check',null,'owner@example.com');assert.deepEqual(result,{status:200,result:'checked',matching_invoices:1,transaction_count:1,invoice_proof:true,transaction_proof:true});assert.equal(requests.length,4);
-  tx.amountRefunded=1;result=await request('/api/client-test-paid-invoice-check',null,'owner@example.com');assert.equal(result.invoice_proof,true);assert.equal(result.transaction_proof,false);
- }finally{globalThis.fetch=original;for(const k of ['OWNER_EMAIL','HIGHLEVEL_API_TOKEN','HIGHLEVEL_LOCATION_ID'])delete env[k]}
 });
 test('contact creation is disabled by default and requires confirmation',async()=>{
  assert.equal((await request('/api/client-contact-create-status')).enabled,false);
