@@ -46,7 +46,12 @@ test('decision previews require matching contact, package, email and clear DND',
  assert.throws(()=>previewAction(client,{...contact,dndSettings:{Email:null}},'webai_agreed'));
  assert.throws(()=>previewAction(client,{...contact,dndSettings:'unexpected'},'webai_agreed'));
  assert.throws(()=>previewAction(client,{...contact,dnd:'false'},'webai_agreed'));
- assert.throws(()=>previewAction(client,{...contact,dnd:undefined},'webai_agreed'));
+ assert.doesNotThrow(()=>previewAction(client,{...contact,dnd:undefined},'webai_agreed'));
+ assert.throws(()=>previewAction(client,{...contact,dnd:null},'webai_agreed'));
+ assert.throws(()=>previewAction(client,{...contact,dndSettings:null},'webai_agreed'));
+ assert.throws(()=>previewAction(client,{...contact,dndSettings:{email:{status:'active'}}},'webai_agreed'));
+ assert.throws(()=>previewAction(client,{...contact,dndSettings:{Email:{status:'inactive'},email:{status:'permanent'}}},'webai_agreed'));
+ assert.doesNotThrow(()=>previewAction(client,{...contact,dndSettings:{email:{status:'inactive'}}},'webai_agreed'));
  assert.throws(()=>previewAction(client,{...contact,tags:null},'webai_agreed'));
  assert.throws(()=>previewAction(client,{...contact,tags:['safe',null]},'webai_agreed'));
  assert.throws(()=>previewAction(client,{...contact,tags:['  PELONI-EMAIL-DND  ']},'webai_agreed'));

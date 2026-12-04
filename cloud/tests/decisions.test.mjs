@@ -4,14 +4,65 @@ import {DatabaseSync} from 'node:sqlite';
 import {readFileSync} from 'node:fs';
 import {decisionsApi} from '../deal-sync/decisions.mjs';
 function fixture(){
- const sql=new DatabaseSync(':memory:');for(const file of ['schema.sql','clients-schema.sql','deal-sync/decisions-schema.sql','deal-sync/schema.sql'])sql.exec(readFileSync(new URL('../'+file,import.meta.url),'utf8'));
- const db={prepare(q){const stmt=sql.prepare(q);return {bind(...args){return {async first(){return stmt.get(...args)||null},async run(){return {meta:{changes:Number(stmt.run(...args).changes)}}},_exec(){return {meta:{changes:Number(stmt.run(...args).changes)}}}}}}},async batch(stmts){sql.exec('BEGIN');try{const result=stmts.map(s=>s._exec());sql.exec('COMMIT');return result}catch(e){sql.exec('ROLLBACK');throw e}}};
+ const sql=new DatabaseSync(':memory:');for(const file of ['schema.sql','clients-schema.sql','deal-sync/decisions-schema.sql','deal-sync/schema.sql','deal-sync/payment-snapshots.sql','deliverables.sql'])sql.exec(readFileSync(new URL('../'+file,import.meta.url),'utf8'));
+ const db={prepare(q){const stmt=sql.prepare(q);return {bind(...args){return {async first(){return stmt.get(...args)||null},async all(){return {results:stmt.all(...args)}},async run(){return {meta:{changes:Number(stmt.run(...args).changes)}}},_exec(){return {meta:{changes:Number(stmt.run(...args).changes)}}}}}}},async batch(stmts){sql.exec('BEGIN');try{const result=stmts.map(s=>s._exec());sql.exec('COMMIT');return result}catch(e){sql.exec('ROLLBACK');throw e}}};
  const id='00000000-0000-4000-8000-000000000001';sql.prepare("INSERT INTO clients(id,company,highlevel_id,package_type,owner,reserved_until,created_at,updated_at) VALUES(?,'Test','abc','webai','manager',2000,1,1)").run(id);
  const env={DB:db,HIGHLEVEL_API_TOKEN:'read',HIGHLEVEL_WRITE_TOKEN:'write',HIGHLEVEL_LOCATION_ID:'loc',GHL_DECISIONS_ENABLED:'true',GHL_DECISIONS_ALLOWED:'website_agreed,webai_agreed,website_approved,ai_continue,ai_decline,ai_off_confirmed'};
  const req=async(path,data,now=1000,user='manager')=>{let u=new URL('https://example.test/api/client-decision-'+path);let res=await decisionsApi(new Request(u,{method:'POST'}),env,user,{id,...data},u,now);return {status:res.status,...await res.json()}};
  return {sql,env,req,id};
 }
 const contact=()=>({id:'abc',locationId:'loc',firstName:'Test',lastName:'Person',email:'sales@example.com',tags:[],dnd:false});
+test('demo writes and verifies the exact link before triggering once',async()=>{
+ const {req,env,sql,id}=fixture(),original=globalThis.fetch;env.GHL_DECISIONS_ALLOWED='demo_ready';env.HIGHLEVEL_DEMO_URL_FIELD_ID='field1';
+ sql.prepare("INSERT INTO client_deliverables(client_id,kind,url,updated_by,updated_at,revision) VALUES(?,'demo','https://example.com/demo','manager',1,1)").run(id);
+ let c={...contact(),customFields:[]},calls=[];
+ globalThis.fetch=async(_url,opt)=>{calls.push(opt.method||'GET');if(opt.method==='PUT'){c={...c,customFields:[{id:'field1',value:'https://example.com/demo'}]};return Response.json({contact:c})}if(opt.method==='POST')return Response.json({tags:['peloni-demo-ready'],tagsAdded:['peloni-demo-ready']});return Response.json({contact:c})};
+ try{const p=await req('preview',{action:'demo_ready'});assert.equal(p.preview.demo_url,'https://example.com/demo');assert.equal((await req('confirm',{decision_id:p.decision_id})).status,200);assert.deepEqual(calls,['GET','GET','PUT','GET','POST']);assert.equal((await req('preview',{action:'demo_ready'})).status,409)}finally{globalThis.fetch=original;sql.close()}
+});
+test('demo never triggers when link write is uncertain',async()=>{
+ const {req,env,sql,id}=fixture(),original=globalThis.fetch;env.GHL_DECISIONS_ALLOWED='demo_ready';env.HIGHLEVEL_DEMO_URL_FIELD_ID='field1';
+ sql.prepare("INSERT INTO client_deliverables(client_id,kind,url,updated_by,updated_at,revision) VALUES(?,'demo','https://example.com/demo','manager',1,1)").run(id);
+ let posts=0;globalThis.fetch=async(_url,opt)=>{if(opt.method==='PUT')throw Error('timeout');if(opt.method==='POST')posts++;return Response.json({contact:{...contact(),customFields:[]}})};
+ try{const p=await req('preview',{action:'demo_ready'});assert.equal((await req('confirm',{decision_id:p.decision_id})).status,502);assert.equal(posts,0);assert.equal(sql.prepare('SELECT status FROM deal_decisions').get().status,'uncertain');assert.equal((await req('preview',{action:'demo_ready'})).status,409)}finally{globalThis.fetch=original;sql.close()}
+});
+test('demo rejects changed links and already sent emails before writing',async()=>{
+ const {req,env,sql,id}=fixture(),original=globalThis.fetch;env.GHL_DECISIONS_ALLOWED='demo_ready';env.HIGHLEVEL_DEMO_URL_FIELD_ID='field1';
+ sql.prepare("INSERT INTO client_deliverables(client_id,kind,url,updated_by,updated_at,revision) VALUES(?,'demo','https://example.com/demo','manager',1,1)").run(id);
+ let tags=[],writes=0;globalThis.fetch=async(_url,opt)=>{if(opt.method==='PUT'||opt.method==='POST')writes++;return Response.json({contact:{...contact(),tags,customFields:[]}})};
+ try{
+  const p=await req('preview',{action:'demo_ready'});sql.prepare("UPDATE client_deliverables SET url='https://example.com/new',revision=2 WHERE client_id=?").run(id);
+  assert.equal((await req('confirm',{decision_id:p.decision_id})).status,409);assert.equal(writes,0);
+  await req('cancel',{decision_id:p.decision_id});tags=['peloni-sent-01'];assert.equal((await req('preview',{action:'demo_ready'})).status,400);assert.equal(writes,0);
+ }finally{globalThis.fetch=original;sql.close()}
+});
+test('final invoice requires fresh deposit evidence and rechecks it before writing',async()=>{
+ const {req,sql,id}=fixture(),original=globalThis.fetch;let posts=0;
+ globalThis.fetch=async(_url,opt)=>{if(opt.method==='POST')posts++;return Response.json({contact:contact()})};
+ try{
+  assert.equal((await req('preview',{action:'website_approved'})).status,409);
+  sql.prepare("INSERT INTO payment_snapshots(invoice_id,transaction_id,deal_id,contact_id,package_type,event,amount_cents,live_mode,status,checked_at) VALUES('inv','tx',?,'abc','webai','deposit_paid',24925,1,'confirmed',1000)").run(id);
+  const p=await req('preview',{action:'website_approved'});assert.equal(p.status,200);
+  sql.prepare("UPDATE payment_snapshots SET status='unknown' WHERE invoice_id='inv'").run();
+  assert.equal((await req('confirm',{decision_id:p.decision_id})).status,409);assert.equal(posts,0);
+ }finally{globalThis.fetch=original;sql.close()}
+});
+test('a verified full payment blocks a final invoice even when a deposit is also present',async()=>{
+ const {req,sql,id}=fixture(),original=globalThis.fetch;globalThis.fetch=async()=>Response.json({contact:contact()});
+ try{
+  sql.prepare("UPDATE clients SET package_type='website' WHERE id=?").run(id);
+  const insert=sql.prepare("INSERT INTO payment_snapshots(invoice_id,transaction_id,deal_id,contact_id,package_type,event,amount_cents,live_mode,status,checked_at) VALUES(?,?,?,'abc','website',?,?,1,'confirmed',1000)");
+  insert.run('deposit','tx1',id,'deposit_paid',19675);insert.run('full','tx2',id,'full_paid',78700);
+  const result=await req('preview',{action:'website_approved'});assert.equal(result.status,409);assert.match(result.error,/уже оплачен/);
+ }finally{globalThis.fetch=original;sql.close()}
+});
+test('a paid final invoice blocks another final invoice even without deposit proof',async()=>{
+ const {req,sql,id}=fixture();
+ try{
+  sql.prepare("INSERT INTO payment_snapshots(invoice_id,transaction_id,deal_id,contact_id,package_type,event,amount_cents,live_mode,status,checked_at) VALUES('final','final-tx',?,'abc','webai','final_paid',74775,1,'confirmed',1000)").run(id);
+  const result=await req('preview',{action:'website_approved'});
+  assert.equal(result.status,409);assert.match(result.error,/остаток уже оплачен/);
+ }finally{sql.close()}
+});
 test('decision writes remain disabled unless explicitly enabled',async()=>{
  const {req,env,sql}=fixture();delete env.GHL_DECISIONS_ENABLED;
  assert.equal((await req('preview',{action:'webai_agreed'})).status,503);

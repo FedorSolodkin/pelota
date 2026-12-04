@@ -13,7 +13,7 @@ test('isolated reconciliation keeps website and AI separate and retracts stale p
  let invoice={...common,_id:'inv',contactDetails:{id:'c'},status:'paid',amountPaid:747.75,total:747.75,amountDue:0,updatedAt:'2026-12-03T00:00:00Z'},webtx={...common,_id:'webtx',entityType:'invoice',entityId:'inv',entitySource:{type:'invoice',id:'inv'},status:'succeeded',amount:747.75,amountRefunded:0},sub={...common,_id:'sub',subscriptionId:'provider',status:'active',amount:449},aitx={...common,_id:'aitx',subscriptionId:'provider',status:'succeeded',amount:449,amountRefunded:0};
  const original=globalThis.fetch;globalThis.fetch=async url=>{const id=new URL(url).pathname.split('/').pop();return Response.json(({inv:invoice,webtx,sub,aitx})[id])};
  try{
-  assert.deepEqual(await reconcileDuePayments(env,1000),{checked:2,errors:0});let state=await projectContact(db,'c',{dealId:'deal',packageType:'webai',now:1001});assert.equal(state.websitePaid,true);assert.equal(state.aiPaid,true);
+  assert.deepEqual(await reconcileDuePayments(env,1000),{checked:2,errors:0});let state=await projectContact(db,'c',{dealId:'deal',packageType:'webai',now:1001});assert.equal(state.websitePaid,false);assert.equal(state.aiPaid,true);
   webtx={...webtx,amountRefunded:10};await reconcileDuePayments(env,1900);state=await projectContact(db,'c',{dealId:'deal',packageType:'webai',now:1901});assert.equal(state.websitePaid,false);assert.equal(state.aiPaid,true);
   sub={...sub,status:'canceled'};await reconcileDuePayments(env,2800);state=await projectContact(db,'c',{dealId:'deal',packageType:'webai',now:2801});assert.equal(state.websitePaid,false);assert.equal(state.aiPaid,false);assert.equal(state.subscriptionUnverified,true);
  }finally{globalThis.fetch=original}

@@ -49,7 +49,7 @@ export async function projectContact(db,contactId,scope={}){
    const stamp=new Date(scope.now*1000).toISOString();
    if(payment.depositPaid)state=applyEvent(state,{event_id:'snapshot:deposit',event:'deposit_paid',occurred_at:stamp}).state;
    if(payment.websitePaid)state=applyEvent(state,{event_id:'snapshot:final',event:'final_paid',occurred_at:stamp}).state;
-   state.paymentUnverified=relevant.some(x=>{const p=currentPaymentEvidence([x],{dealId:scope.dealId,contactId,packageType:scope.packageType,now:scope.now,liveMode});return !p.depositPaid&&!p.websitePaid});
+   state.paymentUnverified=relevant.some(x=>{const p=currentPaymentEvidence([x],{dealId:scope.dealId,contactId,packageType:scope.packageType,now:scope.now,liveMode});return !p.depositPaid&&!p.finalPaid});
    state.confirmedDeposit=payment.depositPaid&&!state.paymentUnverified;state.confirmedWebsitePayment=payment.websitePaid&&!state.paymentUnverified;
   }
  }

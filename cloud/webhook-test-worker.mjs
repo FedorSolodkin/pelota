@@ -34,7 +34,8 @@ export default {
     Object.assign(stageEnv,{
      GHL_DECISIONS_SIMULATED:'true',
      GHL_DECISIONS_ENABLED:'true',
-     GHL_DECISIONS_ALLOWED:'website_agreed,webai_agreed,website_approved',
+     GHL_DECISIONS_ALLOWED:'demo_ready,website_agreed,webai_agreed,website_approved',
+     HIGHLEVEL_DEMO_URL_FIELD_ID:'sandbox-simulation-field',
      HIGHLEVEL_WRITE_TOKEN:undefined,
     });
    }

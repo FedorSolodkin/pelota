@@ -40,12 +40,12 @@ export async function fetchBoundDocument(env,binding){
  if(!env.HIGHLEVEL_API_TOKEN||!env.HIGHLEVEL_LOCATION_ID)throw Error('HighLevel read access is not configured');
  if(typeof binding?.document_id!=='string'||!/^[a-zA-Z0-9_-]{1,100}$/.test(binding.document_id)||typeof binding.document_name!=='string'||!binding.document_name.trim()||binding.document_name.length>200)throw Error('invalid document binding');
  for(let page=0;page<3;page++){
-  const url=new URL('https://services.leadconnectorhq.com/proposals/document');url.searchParams.set('locationId',env.HIGHLEVEL_LOCATION_ID);url.searchParams.set('query',binding.document_name);url.searchParams.set('limit','50');url.searchParams.set('skip',String(page*50));
+  const url=new URL('https://services.leadconnectorhq.com/proposals/document');url.searchParams.set('locationId',env.HIGHLEVEL_LOCATION_ID);url.searchParams.set('query',binding.document_name);url.searchParams.set('limit','21');url.searchParams.set('skip',String(page*21));
   const response=await fetch(url,{headers:{Authorization:'Bearer '+env.HIGHLEVEL_API_TOKEN,Version:'v3',Accept:'application/json'},signal:AbortSignal.timeout(10000)});
   if(!response.ok)throw Error('HighLevel document lookup failed');
   const body=await response.json();if(!Array.isArray(body.documents))throw Error('unexpected document response');
   const matches=body.documents.filter(d=>d._id===binding.document_id);if(matches.length>1)throw Error('ambiguous document response');if(matches.length===1)return matches[0];
-  if(body.documents.length<50)break;
+  if(body.documents.length<21)break;
  }
  throw Error('bound document not found in bounded search');
 }

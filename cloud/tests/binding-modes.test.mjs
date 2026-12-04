@@ -52,7 +52,7 @@ test('website-only deals cannot bind a subscription and AI-only deals cannot bin
 });
 test('AI authorization documents bind as their own kind for AI packages',async()=>{
  const {db,env}=fixture('ai','test');
- const hl=mockHighLevel({documents:[{_id:'auth',name:'AI Authorization',locationId:'loc',deleted:false,links:[{entityName:'contacts',referenceId:'contact',documentId:'auth',recipientCategory:'recipient',deleted:false}]}]});
+ const hl=mockHighLevel({documents:[{_id:'auth',name:'AI Authorization',locationId:'loc',deleted:false,links:[{entityName:'contacts',referenceId:'link',recipientId:'contact',documentId:'auth',recipientCategory:'recipient',deleted:false}]}]});
  try{assert.equal((await bindEvidence(env,{clientId:'deal',version:1,liveMode:false,attested:true,kind:'document',documentKind:'ai_authorization',documentId:'auth',documentName:'AI Authorization'},1,'owner')).status,'pending')}finally{hl.restore()}
  assert.equal(db.prepare('SELECT kind FROM document_snapshots').get().kind,'ai_authorization');
 });

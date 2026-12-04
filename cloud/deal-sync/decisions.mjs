@@ -1,5 +1,6 @@
 import {previewAction} from './actions.mjs';
 import {eventFingerprint} from './store.mjs';
+import {currentPaymentEvidence} from './payment-snapshots.mjs';
 const json=(body,status=200)=>new Response(JSON.stringify(body),{status,headers:{'content-type':'application/json; charset=utf-8','cache-control':'no-store'}});
 const validId=s=>typeof s==='string'&&/^[a-f0-9-]{36}$/.test(s);
 // Each action starts a HighLevel workflow that emails a client, sends a contract
@@ -16,6 +17,32 @@ async function contactFor(env,id){
 function snapshot(client,contact,action){
  const p=previewAction(client,contact,action);
  return {tag:p.tag,alreadyPresent:p.alreadyPresent,effect:p.effect,recipient:p.recipient,name:[contact.firstName,contact.lastName].map(s=>String(s||'').trim()).join(' '),package:client.package_type,contact_id:contact.id,requiresConfirmation:true};
+}
+async function decisionSnapshot(env,client,contact,action){
+ const p=snapshot(client,contact,action);
+ if(action!=='demo_ready')return p;
+ const fieldId=String(env.HIGHLEVEL_DEMO_URL_FIELD_ID||'').trim();
+ if(!/^[a-zA-Z0-9_-]{1,100}$/.test(fieldId))throw Error('Поле ссылки на демо в HighLevel не настроено');
+ const link=await env.DB.prepare("SELECT url,revision FROM client_deliverables WHERE client_id=? AND kind='demo'").bind(client.id).first();
+ if(!link)throw Error('Сначала добавьте ссылку на готовое демо');
+ let parsed;try{parsed=new URL(link.url);if(!['http:','https:'].includes(parsed.protocol)||parsed.username||parsed.password)throw Error()}catch{throw Error('Некорректная ссылка на демо')}
+ if(!Array.isArray(contact.customFields))throw Error('Не удалось проверить поле демо в HighLevel');
+ const fields=contact.customFields.filter(x=>x?.id===fieldId);
+ if(fields.length>1)throw Error('Поле демо в HighLevel неоднозначно');
+ const previous=fields[0]?.value??'';
+ if(typeof previous!=='string'||previous&&previous!==parsed.href)throw Error('В HighLevel уже указана другая ссылка на демо; проверьте контакт');
+ return {...p,demo_url:parsed.href,demo_revision:link.revision,demo_field_id:fieldId,demo_previous:previous};
+}
+async function checkFinalInvoicePayment(env,client,now){
+ const mode=env.EVIDENCE_MODE==null||env.EVIDENCE_MODE===''?'live':env.EVIDENCE_MODE;
+ if(!['live','test'].includes(mode))throw Error('Режим проверки оплаты не настроен');
+ const rows=(await env.DB.prepare('SELECT deal_id,contact_id,package_type,event,amount_cents,live_mode,status,checked_at,last_error FROM payment_snapshots WHERE deal_id=? AND contact_id=?').bind(client.id,client.highlevel_id).all()).results;
+ const scope={dealId:client.id,contactId:client.highlevel_id,packageType:client.package_type,now,liveMode:mode==='live'};
+ const relevant=rows.filter(r=>r.package_type===client.package_type&&r.live_mode===Number(scope.liveMode));
+ const evidence=currentPaymentEvidence(relevant,scope);
+ if(relevant.some(r=>{const p=currentPaymentEvidence([r],scope);return !p.depositPaid&&!p.finalPaid}))throw Error('Данные об оплате требуют повторной сверки');
+ if(evidence.websitePaid||evidence.finalPaid)throw Error('Сайт уже оплачен или остаток уже оплачен: счёт на остаток отправлять нельзя');
+ if(!evidence.depositPaid)throw Error('Сначала подтвердите предоплату по счёту и транзакции');
 }
 export async function decisionsApi(req,env,user,data,url,now){
  const simulated=env.GHL_DECISIONS_SIMULATED==='true';
@@ -40,7 +67,8 @@ export async function decisionsApi(req,env,user,data,url,now){
   return result.meta.changes?json({ok:true}):json({error:'Действие уже завершено или недоступно'},409);
  }
  if(url.pathname.endsWith('preview')){
-  let p;try{const contact=await contactFor(env,client.highlevel_id);if(simulated&&!simulatedContact(contact))return json({error:'Для имитации нужен тестовый контакт с адресом @example.invalid'},403);p=snapshot(client,contact,data.action)}catch(e){return json({error:e.message||'Не удалось проверить контакт'},400)}
+  if(data.action==='website_approved'){try{await checkFinalInvoicePayment(env,client,now)}catch(e){return json({error:e.message||'Не удалось проверить оплату'},409)}}
+  let p;try{const contact=await contactFor(env,client.highlevel_id);if(simulated&&!simulatedContact(contact))return json({error:'Для имитации нужен тестовый контакт с адресом @example.invalid'},403);p=await decisionSnapshot(env,client,contact,data.action)}catch(e){return json({error:e.message||'Не удалось проверить контакт'},400)}
   if(p.alreadyPresent)return json({error:'Эта метка уже есть в HighLevel; повторная отправка не требуется'},409);
   await db.prepare("UPDATE deal_decisions SET status='expired',updated_at=? WHERE contact_id=? AND status='pending' AND expires_at<=?").bind(now,client.highlevel_id,now).run();
   const completed=await db.prepare("SELECT id FROM deal_decisions WHERE contact_id=? AND action=? AND status='done'").bind(client.highlevel_id,data.action).first();
@@ -54,10 +82,28 @@ export async function decisionsApi(req,env,user,data,url,now){
  if(!decision)return json({error:'Подтверждение истекло или уже использовано'},409);
  if(decision.client_version!==client.updated_at||decision.contact_id!==client.highlevel_id)return json({error:'Карточка изменилась. Подготовьте новое действие'},409);
  if(!allowedDecisions(env).has(decision.action)){await db.prepare("UPDATE deal_decisions SET status='expired',updated_at=? WHERE id=? AND status='pending'").bind(now,decision.id).run();return json({error:'Это действие больше не согласовано для отправки в HighLevel'},403)}
- let p;try{const contact=await contactFor(env,client.highlevel_id);if(simulated&&!simulatedContact(contact))return json({error:'Для имитации нужен тестовый контакт с адресом @example.invalid'},403);p=snapshot(client,contact,decision.action)}catch(e){return json({error:e.message||'Не удалось проверить контакт'},400)}
+ if(decision.action==='website_approved'){try{await checkFinalInvoicePayment(env,client,now)}catch(e){return json({error:e.message||'Не удалось проверить оплату'},409)}}
+ let p;try{const contact=await contactFor(env,client.highlevel_id);if(simulated&&!simulatedContact(contact))return json({error:'Для имитации нужен тестовый контакт с адресом @example.invalid'},403);p=await decisionSnapshot(env,client,contact,decision.action)}catch(e){return json({error:e.message||'Не удалось проверить контакт'},400)}
  if(JSON.stringify(p)!==decision.preview)return json({error:'Данные контакта изменились. Подготовьте новое действие'},409);
  const claim=await db.prepare("UPDATE deal_decisions SET status='sending',updated_at=? WHERE id=? AND status='pending' AND expires_at>? AND EXISTS (SELECT 1 FROM clients WHERE id=? AND owner=? AND reserved_until>? AND updated_at=? AND highlevel_id=?)").bind(now,decision.id,now,client.id,user,now,decision.client_version,decision.contact_id).run();
  if(!claim.meta.changes)return json({error:'Карточка изменилась или подтверждение уже использовано'},409);
+ if(decision.action==='demo_ready'&&!simulated){
+  // Never send the trigger unless the exact link has been written and read back.
+  // Any timeout or uncertain write remains blocked for manual reconciliation.
+  try{
+   const current=await env.DB.prepare("SELECT url,revision FROM client_deliverables WHERE client_id=? AND kind='demo'").bind(client.id).first();
+   if(!current||current.url!==p.demo_url||current.revision!==p.demo_revision)throw Error('link changed');
+   if(p.demo_previous!==p.demo_url){
+    const updated=await fetch('https://services.leadconnectorhq.com/contacts/'+encodeURIComponent(client.highlevel_id),{method:'PUT',headers:{Authorization:'Bearer '+env.HIGHLEVEL_WRITE_TOKEN,Version:'2021-07-28','Content-Type':'application/json',Accept:'application/json'},body:JSON.stringify({customFields:[{id:p.demo_field_id,field_value:p.demo_url}]}),signal:AbortSignal.timeout(12000)});
+    if(!updated.ok)throw Error('update failed');
+   }
+   const checked=await contactFor(env,client.highlevel_id),after=await decisionSnapshot(env,client,checked,decision.action);
+   if(after.demo_previous!==p.demo_url||after.demo_url!==p.demo_url||after.demo_revision!==p.demo_revision||after.recipient!==p.recipient||after.name!==p.name||after.alreadyPresent)throw Error('verification failed');
+  }catch{
+   await db.prepare("UPDATE deal_decisions SET status='uncertain',updated_at=? WHERE id=? AND status='sending'").bind(now,decision.id).run();
+   return json({error:'Не удалось подтвердить ссылку в HighLevel. Письмо не запущено; проверьте контакт перед повтором.'},502);
+  }
+ }
  let response;try{response=simulated?Response.json({tags:[p.tag],tagsAdded:[p.tag]}):await fetch('https://services.leadconnectorhq.com/contacts/'+encodeURIComponent(client.highlevel_id)+'/tags',{method:'POST',headers:{Authorization:'Bearer '+env.HIGHLEVEL_WRITE_TOKEN,Version:'2021-07-28','Content-Type':'application/json',Accept:'application/json'},body:JSON.stringify({tags:[p.tag]}),signal:AbortSignal.timeout(12000)});}catch{}
  // A timeout, server error, or ambiguous response must never trigger an automatic retry.
  // `tags` is the final contact state, not evidence that this request added the

@@ -62,6 +62,8 @@ test('payment projection requires a fresh live snapshot for this exact deal',asy
  await recordVerified(db,'ghl',{...e('old','final_paid','p'),deal_id:'deal'},1);
  assert.equal(await projectContact(db,'p',{dealId:'deal',packageType:'website',now:1000}),null);
  sql.prepare("INSERT INTO payment_snapshots(invoice_id,transaction_id,deal_id,contact_id,package_type,event,amount_cents,live_mode,status,checked_at) VALUES('invp','txp','deal','p','website','final_paid',59025,1,'confirmed',1000)").run();
+ assert.equal((await projectContact(db,'p',{dealId:'deal',packageType:'website',now:1001})).websitePaid,false);
+ sql.prepare("INSERT INTO payment_snapshots(invoice_id,transaction_id,deal_id,contact_id,package_type,event,amount_cents,live_mode,status,checked_at) VALUES('invp-deposit','txp-deposit','deal','p','website','deposit_paid',19675,1,'confirmed',1000)").run();
  assert.equal((await projectContact(db,'p',{dealId:'deal',packageType:'website',now:1001})).websitePaid,true);
  assert.equal((await projectContact(db,'p',{dealId:'deal',packageType:'website',now:1901})).websitePaid,false);
  assert.equal(await projectContact(db,'p',{dealId:'other',packageType:'website',now:1001}),null);
@@ -96,6 +98,7 @@ test('changing contact isolates events and every type of proof, including after 
  await recordVerified(db,'verified',{...e('switch-delivery','site_delivered'),deal_id:deal,contact_id:old},1);
  await recordVerified(db,'verified',{...e('switch-trial','ai_trial_started'),deal_id:deal,contact_id:old},2);
  sql.prepare("INSERT INTO payment_snapshots(invoice_id,transaction_id,deal_id,contact_id,package_type,event,amount_cents,live_mode,status,checked_at) VALUES('switch-inv','switch-tx',?,?,'webai','final_paid',74775,1,'confirmed',1000)").run(deal,old);
+ sql.prepare("INSERT INTO payment_snapshots(invoice_id,transaction_id,deal_id,contact_id,package_type,event,amount_cents,live_mode,status,checked_at) VALUES('switch-deposit','switch-deposit-tx',?,?,'webai','deposit_paid',24925,1,'confirmed',1000)").run(deal,old);
  sql.prepare("INSERT INTO subscription_snapshots(subscription_id,provider_subscription_id,transaction_id,deal_id,contact_id,package_type,amount_cents,live_mode,status,checked_at) VALUES('switch-sub','switch-provider','switch-atx',?,?,'webai',44900,1,'confirmed',1000)").run(deal,old);
  sql.prepare("INSERT INTO document_snapshots(document_id,document_name,kind,deal_id,contact_id,package_type,live_mode,status,checked_at) VALUES('switch-doc','CSA','csa',?,?,'webai',1,'confirmed',1000)").run(deal,old);
  const scope={dealId:deal,packageType:'webai',now:1001};
@@ -122,6 +125,7 @@ test('conflicting payment observations cannot close an otherwise delivered deal'
  const deal='conflict-deal',contact='conflict-contact';
  await recordVerified(db,'verified',{...e('conflict-delivery','site_delivered'),deal_id:deal,contact_id:contact},1);
  const insert=sql.prepare("INSERT INTO payment_snapshots(invoice_id,transaction_id,deal_id,contact_id,package_type,event,amount_cents,live_mode,status,checked_at) VALUES(?,?,?,?,'website','final_paid',59025,1,?,1000)");
+ sql.prepare("INSERT INTO payment_snapshots(invoice_id,transaction_id,deal_id,contact_id,package_type,event,amount_cents,live_mode,status,checked_at) VALUES('conflict-deposit','conflict-deposit-tx',?,?,'website','deposit_paid',19675,1,'confirmed',1000)").run(deal,contact);
  insert.run('conflict-inv1','conflict-tx1',deal,contact,'confirmed');
  insert.run('conflict-inv2','conflict-tx2',deal,contact,'unknown');
  const state=await projectContact(db,contact,{dealId:deal,packageType:'website',now:1001});

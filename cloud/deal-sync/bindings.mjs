@@ -47,7 +47,7 @@ export async function bindEvidence(env,{clientId,version,kind,documentId,documen
   if(!Object.hasOwn(documentPackages,documentKind)||!documentPackages[documentKind].includes(client.package_type))throw Error('document kind does not match package');
   if(!valid(documentId)||typeof documentName!=='string'||!documentName.trim()||documentName.length>200)throw Error('invalid document binding');
   const doc=await fetchBoundDocument(env,{document_id:documentId,document_name:documentName});
-  if(doc.name!==documentName||doc.locationId!==env.HIGHLEVEL_LOCATION_ID||doc.deleted!==false||!Array.isArray(doc.links)||doc.links.filter(x=>x.entityName==='contacts'&&x.referenceId===client.highlevel_id&&x.documentId===documentId&&x.recipientCategory==='recipient'&&x.deleted===false).length!==1)throw Error('document identity mismatch');
+  if(doc.name!==documentName||doc.locationId!==env.HIGHLEVEL_LOCATION_ID||doc.deleted!==false||!Array.isArray(doc.links)||doc.links.filter(x=>x.entityName==='contacts'&&x.recipientId===client.highlevel_id&&x.documentId===documentId&&x.recipientCategory==='recipient'&&x.deleted===false).length!==1)throw Error('document identity mismatch');
   sql=`INSERT INTO document_snapshots(document_id,document_name,kind,deal_id,contact_id,package_type,live_mode) SELECT ?,?,?,?,?,?,? ${exists}`;
   args=[documentId,documentName,documentKind,client.id,client.highlevel_id,client.package_type,Number(liveMode)];
   recordId=documentId;relatedId=null;purpose=documentKind;

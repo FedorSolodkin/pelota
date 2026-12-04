@@ -38,7 +38,12 @@ import {currentPaymentEvidence} from '../deal-sync/payment-snapshots.mjs';
 test('only fresh live confirmed snapshots count toward payment',()=>{
  const scope={dealId:'deal',contactId:'c',packageType:'website',now:1001};
  const row={deal_id:'deal',contact_id:'c',package_type:'website',live_mode:1,status:'confirmed',checked_at:1000,event:'final_paid',amount_cents:59025};
- assert.equal(currentPaymentEvidence([row],scope).websitePaid,true);
- for(const change of [{deal_id:'another'},{contact_id:'other'},{package_type:'webai'},{amount_cents:1},{live_mode:0},{status:'unknown'},{last_error:'unavailable'},{status:'not_confirmed'},{checked_at:99},{checked_at:1002},{checked_at:null}])assert.equal(currentPaymentEvidence([{...row,...change}],scope).websitePaid,false);
+ const deposit={...row,event:'deposit_paid',amount_cents:19675};
+ assert.equal(currentPaymentEvidence([row],scope).websitePaid,false);
+ assert.equal(currentPaymentEvidence([row],scope).finalPaid,true);
+ assert.equal(currentPaymentEvidence([row,deposit],scope).websitePaid,true);
+ assert.equal(currentPaymentEvidence([{...row,event:'full_paid',amount_cents:78700}],scope).websitePaid,true);
+ assert.equal(currentPaymentEvidence([row,{...deposit,status:'not_confirmed'}],scope).websitePaid,false);
+ for(const change of [{deal_id:'another'},{contact_id:'other'},{package_type:'webai'},{amount_cents:1},{live_mode:0},{status:'unknown'},{last_error:'unavailable'},{status:'not_confirmed'},{checked_at:99},{checked_at:1002},{checked_at:null}])assert.equal(currentPaymentEvidence([{...row,...change},deposit],scope).websitePaid,false);
  assert.equal(currentPaymentEvidence([{...row,event:'deposit_paid'}],scope).websitePaid,false);
 });

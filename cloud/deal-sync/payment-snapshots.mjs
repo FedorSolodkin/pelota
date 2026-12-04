@@ -28,5 +28,9 @@ export function currentPaymentEvidence(rows,{dealId,contactId,packageType,now,ma
  if(!dealId||!contactId||!['website','webai'].includes(packageType)||!Number.isInteger(now)||!Number.isInteger(maxAge)||maxAge<=0||typeof liveMode!=='boolean')throw Error('invalid evidence scope');
  const mode=Number(liveMode);
  const active=rows.filter(r=>r.deal_id===dealId&&r.contact_id===contactId&&r.package_type===packageType&&expectedInvoiceAmount(packageType,r.event)!==null&&r.amount_cents===expectedInvoiceAmount(packageType,r.event)&&r.live_mode===mode&&r.status==='confirmed'&&r.last_error==null&&Number.isInteger(r.checked_at)&&r.checked_at<=now&&now-r.checked_at<=maxAge);
- return {depositPaid:active.some(r=>r.event==='deposit_paid'||r.event==='full_paid'),websitePaid:active.some(r=>r.event==='final_paid'||r.event==='full_paid')};
+ const fullPaid=active.some(r=>r.event==='full_paid');
+ const depositPaid=active.some(r=>r.event==='deposit_paid');
+ const finalPaid=active.some(r=>r.event==='final_paid');
+ // A paid 75% invoice alone says nothing about whether the 25% was paid.
+ return {depositPaid:depositPaid||fullPaid,finalPaid,websitePaid:fullPaid||(depositPaid&&finalPaid)};
 }

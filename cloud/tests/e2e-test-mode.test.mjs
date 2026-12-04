@@ -24,7 +24,7 @@ function highLevel(){
  const state={
   invoice:{...base,_id:INV,invoiceNumber:2,contactDetails:{id:CONTACT},liveMode:false,status:'paid',amountPaid:196.75,total:196.75,amountDue:0,updatedAt:'2026-12-01T00:00:00Z'},
   tx:{...base,_id:TX,contactId:CONTACT,liveMode:false,entityType:'invoice',entityId:INV,entitySource:{type:'invoice',id:INV},status:'succeeded',amount:196.75,amountRefunded:0},
-  doc:{_id:'csa',name:'Client Service Agreement - Sandbox',locationId:'loc',deleted:false,isExpired:false,status:'sent',links:[{entityName:'contacts',referenceId:CONTACT,documentId:'csa',recipientCategory:'recipient',deleted:false,recipientId:'r1'}],recipients:[{id:'r1',role:'signer',hasCompleted:false}]},
+  doc:{_id:'csa',name:'Client Service Agreement - Sandbox',locationId:'loc',deleted:false,isExpired:false,status:'sent',links:[{entityName:'contacts',referenceId:'link',documentId:'csa',recipientCategory:'recipient',deleted:false,recipientId:CONTACT}],recipients:[{id:CONTACT,role:'signer',hasCompleted:false}]},
   offline:false,writes:0
  };
  const prior=globalThis.fetch;
@@ -82,7 +82,7 @@ test('test mode: a sent contract is shown as sent and awaiting signature, then s
   await reconcileDuePayments(env,1000);
   let s=(await api('/api/client-deal-streams?id='+DEAL,null,1001)).streams;
   assert.equal(s.confirmedContractSent,true);assert.equal(s.confirmedContractSignature,false);assert.equal(s.documentsUnverified,false);assert.equal(s.website,'contract_sent');
-  hl.state.doc={...hl.state.doc,status:'completed',recipients:[{id:'r1',role:'signer',hasCompleted:true,signedDate:'2026-12-02T00:00:00Z'}]};
+  hl.state.doc={...hl.state.doc,status:'completed',recipients:[{id:CONTACT,role:'signer',hasCompleted:true,signedDate:'2026-12-02T00:00:00Z'}]};
   await reconcileDuePayments(env,1700);
   s=(await api('/api/client-deal-streams?id='+DEAL,null,1701)).streams;
   assert.equal(s.confirmedContractSignature,true);assert.equal(s.website,'contract_signed');
@@ -128,7 +128,7 @@ test('one deal progresses from operator approval to signed contract and confirme
   let card=await api(path,null,1005);
   assert.equal(card.streams.confirmedContractSent,true);
   assert.equal(card.streams.confirmedContractSignature,false);
-  hl.state.doc={...hl.state.doc,status:'completed',recipients:[{id:'r1',role:'signer',hasCompleted:true,signedDate:'2026-12-02T00:00:00Z'}]};
+  hl.state.doc={...hl.state.doc,status:'completed',recipients:[{id:CONTACT,role:'signer',hasCompleted:true,signedDate:'2026-12-02T00:00:00Z'}]};
   await reconcileDuePayments(env,1700);
 
   assert.equal((await bindInvoice(api)).status,'pending');
