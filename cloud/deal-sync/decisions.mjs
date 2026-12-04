@@ -1,6 +1,7 @@
 import {previewAction} from './actions.mjs';
 import {eventFingerprint} from './store.mjs';
 import {currentPaymentEvidence} from './payment-snapshots.mjs';
+import {dealLiveMode} from './evidence-mode.mjs';
 const json=(body,status=200)=>new Response(JSON.stringify(body),{status,headers:{'content-type':'application/json; charset=utf-8','cache-control':'no-store'}});
 const validId=s=>typeof s==='string'&&/^[a-f0-9-]{36}$/.test(s);
 // Each action starts a HighLevel workflow that emails a client, sends a contract
@@ -34,8 +35,7 @@ async function decisionSnapshot(env,client,contact,action){
  return {...p,demo_url:parsed.href,demo_revision:link.revision,demo_field_id:fieldId,demo_previous:previous};
 }
 async function checkFinalInvoicePayment(env,client,now){
- const mode=env.EVIDENCE_MODE==null||env.EVIDENCE_MODE===''?'live':env.EVIDENCE_MODE;
- if(!['live','test'].includes(mode))throw Error('Режим проверки оплаты не настроен');
+ let mode;try{mode=dealLiveMode(env,client)?'live':'test'}catch{throw Error('Режим проверки оплаты не настроен')}
  const rows=(await env.DB.prepare('SELECT deal_id,contact_id,package_type,event,amount_cents,live_mode,status,checked_at,last_error FROM payment_snapshots WHERE deal_id=? AND contact_id=?').bind(client.id,client.highlevel_id).all()).results;
  const scope={dealId:client.id,contactId:client.highlevel_id,packageType:client.package_type,now,liveMode:mode==='live'};
  const relevant=rows.filter(r=>r.package_type===client.package_type&&r.live_mode===Number(scope.liveMode));

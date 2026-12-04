@@ -1,6 +1,6 @@
 import {fetchInvoice,fetchTransaction,fetchBoundDocument,fetchSubscription} from './ghl-read.mjs';
 import {expectedInvoiceAmount} from './invoice-proof.mjs';
-import {evidenceLiveMode} from './evidence-mode.mjs';
+import {dealLiveMode} from './evidence-mode.mjs';
 const valid=s=>typeof s==='string'&&/^[A-Za-z0-9_-]{1,100}$/.test(s);
 const documentPackages={csa:['website','webai'],ai_authorization:['webai','ai']};
 const subscriptionAmounts={webai:44900,ai:49900};
@@ -14,9 +14,10 @@ export async function bindEvidence(env,{clientId,version,kind,documentId,documen
  // A deployment binds only records of the mode it reconciles; a staging Worker
  // in test mode can never write a live binding and production never writes a
  // test binding that it would silently ignore.
- if(liveMode!==evidenceLiveMode(env))throw Error('binding mode does not match deployment');
- const db=env.DB,client=await db.prepare('SELECT id,highlevel_id,package_type,updated_at FROM clients WHERE id=?').bind(clientId).first();
- if(!client||client.updated_at!==version||!valid(client.highlevel_id)||!['website','webai','ai'].includes(client.package_type))throw Error('card changed or unsupported package');
+ const db=env.DB,client=await db.prepare('SELECT id,highlevel_id,package_type,updated_at,test_deal FROM clients WHERE id=?').bind(clientId).first();
+ // A production test deal binds only test-mode records; every other card only live.
+ if(!client||liveMode!==dealLiveMode(env,client))throw Error('binding mode does not match deal');
+ if(client.updated_at!==version||!valid(client.highlevel_id)||!['website','webai','ai'].includes(client.package_type))throw Error('card changed or unsupported package');
  const guard=[client.id,client.highlevel_id,client.package_type,version];
  const exists='WHERE EXISTS(SELECT 1 FROM clients WHERE id=? AND highlevel_id=? AND package_type=? AND updated_at=?)';
  let sql,args,recordId,relatedId,purpose;

@@ -7,7 +7,7 @@ import {discoverInvoiceCandidates} from './deal-sync/invoice-discovery.mjs';
 import {lookupContactByEmail} from './deal-sync/contact-lookup.mjs';
 import {createLinkedContact} from './deal-sync/contact-create.mjs';
 import {bindEvidence} from './deal-sync/bindings.mjs';
-import {evidenceLiveMode,evidenceModeName} from './deal-sync/evidence-mode.mjs';
+import {evidenceLiveMode,evidenceModeName,dealLiveMode,testDealsEnabled} from './deal-sync/evidence-mode.mjs';
 const json=(data,status=200)=>new Response(JSON.stringify(data),{status,headers:{'content-type':'application/json; charset=utf-8','cache-control':'no-store','x-content-type-options':'nosniff'}});
 const clean=(v,n)=>String(v??'').trim().slice(0,n);
 const uuid=()=>crypto.randomUUID();
@@ -19,7 +19,26 @@ function validate(vals){if(!vals[0])return 'Укажите название ко
 export async function clientsApi(req,env,user,data,url,now){
  const db=env.DB, path=url.pathname;
  const decision=await decisionsApi(req,env,user,data,url,now);if(decision)return decision;
- if(req.method==='GET'&&path==='/api/client-evidence-bind-status'){let mode=null;try{mode=evidenceModeName(evidenceLiveMode(env))}catch{}return json({enabled:mode!==null&&env.EVIDENCE_BINDING_ENABLED==='true'&&user===String(env.OWNER_EMAIL||'').toLowerCase(),evidence_mode:mode})};
+ if(req.method==='GET'&&path==='/api/client-evidence-bind-status'){
+  // With ?id= the mode is the card's own (a test deal reads test records).
+  const id=url.searchParams.get('id');let client=null;if(id!==null){if(!validId(id))return json({error:'Некорректный клиент'},400);client=await db.prepare('SELECT test_deal FROM clients WHERE id=?').bind(id).first();if(!client)return json({error:'Клиент не найден'},404)}
+  let mode=null;try{mode=evidenceModeName(dealLiveMode(env,client))}catch{}return json({enabled:mode!==null&&env.EVIDENCE_BINDING_ENABLED==='true'&&user===String(env.OWNER_EMAIL||'').toLowerCase(),evidence_mode:mode,test_deals:(()=>{try{return testDealsEnabled(env)}catch{return false}})()})};
+ if(req.method==='POST'&&path==='/api/client-test-deal'){
+  if(user!==String(env.OWNER_EMAIL||'').toLowerCase())return json({error:'Только владелец может отмечать тестовые сделки'},403);
+  let enabled;try{enabled=testDealsEnabled(env)}catch{enabled=false}
+  if(!enabled)return json({error:'Тестовые сделки отключены'},503);
+  if(!validId(data?.id)||typeof data?.test_deal!=='boolean'||!Number.isInteger(data?.updated_at)||data.confirm!==true)return json({error:'Проверьте карточку и подтвердите действие'},400);
+  const value=data.test_deal?1:0,next=Math.max(now,data.updated_at+1);
+  // The mode can change only before any record is bound, so live and test
+  // evidence are never mixed on one card and a live payment can never be hidden.
+  const none=['payment_snapshots','subscription_snapshots','document_snapshots'].map(t=>`NOT EXISTS (SELECT 1 FROM ${t} WHERE deal_id=clients.id)`).join(' AND ');
+  const result=await db.batch([
+   db.prepare(`UPDATE clients SET test_deal=?,updated_at=? WHERE id=? AND updated_at=? AND test_deal<>? AND ${none} AND NOT EXISTS (SELECT 1 FROM deal_decisions WHERE client_id=clients.id AND status IN ('sending','uncertain'))`).bind(value,next,data.id,data.updated_at,value),
+   db.prepare("INSERT INTO client_events(id,client_id,actor,kind,body,created_at) SELECT ?,?,?,'test_deal',?,? WHERE changes()=1").bind(uuid(),data.id,user,value?'Карточка отмечена как тестовая сделка: оплаты сверяются только по тестовым записям HighLevel':'Отметка тестовой сделки снята',now)
+  ]);
+  if(!result[0].meta.changes)return json({error:'Нельзя изменить режим: карточка изменилась, уже есть привязанные записи или незавершённое действие'},409);
+  return json({ok:true,test_deal:Boolean(value),updated_at:next});
+ }
  if(req.method==='POST'&&path==='/api/client-evidence-bind'){
   if(user!==String(env.OWNER_EMAIL||'').toLowerCase())return json({error:'Только владелец может подтверждать привязки'},403);
   if(env.EVIDENCE_BINDING_ENABLED!=='true')return json({error:'Привязка пока недоступна'},503);
@@ -62,9 +81,9 @@ export async function clientsApi(req,env,user,data,url,now){
  if(req.method==='GET'&&path==='/api/client-sync-health'){
   if(user!==String(env.OWNER_EMAIL||'').toLowerCase())return json({error:'Только владелец может просматривать диагностику'},403);
   const id=url.searchParams.get('id');if(!validId(id))return json({error:'Некорректный клиент'},400);
-  const client=await db.prepare('SELECT highlevel_id,package_type FROM clients WHERE id=?').bind(id).first();
+  const client=await db.prepare('SELECT highlevel_id,package_type,test_deal FROM clients WHERE id=?').bind(id).first();
   if(!client)return json({error:'Клиент не найден'},404);
-  let mode;try{mode=Number(evidenceLiveMode(env))}catch{return json({error:'Режим сверки настроен неверно'},503)}
+  let mode;try{mode=Number(dealLiveMode(env,client))}catch{return json({error:'Режим сверки настроен неверно'},503)}
   const scope=[id,client.highlevel_id,client.package_type],tables=[['website','payment_snapshots'],['ai','subscription_snapshots'],['document','document_snapshots']];
   const entries=await Promise.all(tables.map(async([type,table])=>{
    const result=await db.prepare(`SELECT status,checked_at,last_attempt,last_error,next_check_at FROM ${table} WHERE deal_id=? AND contact_id=? AND package_type=? AND live_mode=? ORDER BY next_check_at LIMIT 50`).bind(...scope,mode).all();
@@ -74,10 +93,10 @@ export async function clientsApi(req,env,user,data,url,now){
  }
  if(req.method==='GET'&&path==='/api/client-deal-streams'){
   const id=url.searchParams.get('id');if(!validId(id))return json({error:'Некорректный клиент'},400);
-  const client=await db.prepare('SELECT highlevel_id,package_type FROM clients WHERE id=?').bind(id).first();
+  const client=await db.prepare('SELECT highlevel_id,package_type,test_deal FROM clients WHERE id=?').bind(id).first();
   if(!client)return json({error:'Клиент не найден'},404);
   if(!client.highlevel_id)return json({streams:null,reason:'Контакт HighLevel не привязан'});
-  let liveMode;try{liveMode=evidenceLiveMode(env)}catch{return json({error:'Режим сверки настроен неверно'},503)}
+  let liveMode;try{liveMode=dealLiveMode(env,client)}catch{return json({error:'Режим сверки настроен неверно'},503)}
   const state=await projectContact(db,client.highlevel_id,{dealId:id,packageType:client.package_type,now,liveMode});
   if(!state)return json({streams:null,reason:'Подтверждённых событий пока нет',evidence_mode:evidenceModeName(liveMode)});
   const {seen,...streams}=state;
@@ -86,7 +105,7 @@ export async function clientsApi(req,env,user,data,url,now){
  if(req.method==='GET'&&path==='/api/client-stages')return json({stages});
  if(req.method==='GET'&&path==='/api/clients'){
   const search=clean(url.searchParams.get('q'),100), term='%'+search.replace(/[\\%_]/g,'\\$&')+'%';
-  const rows=await db.prepare("SELECT id,lead_id,company,contact_name,phone,email,status,owner,reserved_until,updated_at FROM clients WHERE company LIKE ? ESCAPE '\\' OR contact_name LIKE ? ESCAPE '\\' OR phone LIKE ? ESCAPE '\\' OR email LIKE ? ESCAPE '\\' ORDER BY updated_at DESC LIMIT 200").bind(term,term,term,term).all();
+  const rows=await db.prepare("SELECT id,lead_id,company,contact_name,phone,email,status,owner,reserved_until,updated_at,test_deal FROM clients WHERE company LIKE ? ESCAPE '\\' OR contact_name LIKE ? ESCAPE '\\' OR phone LIKE ? ESCAPE '\\' OR email LIKE ? ESCAPE '\\' ORDER BY updated_at DESC LIMIT 200").bind(term,term,term,term).all();
   return json({clients:rows.results,limit:200});
  }
  if(req.method==='GET'&&path==='/api/client-candidates'){

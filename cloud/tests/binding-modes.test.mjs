@@ -5,9 +5,9 @@ import {readFileSync} from 'node:fs';
 import {bindEvidence} from '../deal-sync/bindings.mjs';
 import {evidenceLiveMode} from '../deal-sync/evidence-mode.mjs';
 function fixture(packageType,mode){
- const db=new DatabaseSync(':memory:');db.exec('CREATE TABLE clients(id TEXT,highlevel_id TEXT,package_type TEXT,updated_at INTEGER)');
+ const db=new DatabaseSync(':memory:');db.exec('CREATE TABLE clients(id TEXT,highlevel_id TEXT,package_type TEXT,updated_at INTEGER,test_deal INTEGER NOT NULL DEFAULT 0)');
  for(const f of ['payment-snapshots.sql','subscription-snapshots.sql','document-snapshots.sql','binding-audit.sql'])db.exec(readFileSync(new URL('../deal-sync/'+f,import.meta.url),'utf8'));
- db.prepare('INSERT INTO clients VALUES(?,?,?,?)').run('deal','contact',packageType,1);
+ db.prepare('INSERT INTO clients(id,highlevel_id,package_type,updated_at) VALUES(?,?,?,?)').run('deal','contact',packageType,1);
  const env={...(mode?{EVIDENCE_MODE:mode}:{}),HIGHLEVEL_API_TOKEN:'t',HIGHLEVEL_LOCATION_ID:'loc',DB:{prepare(sql){const stmt=db.prepare(sql);return {bind(...a){return {async first(){return stmt.get(...a)||null},_exec(){return {meta:{changes:Number(stmt.run(...a).changes)}}}}}}},async batch(s){db.exec('BEGIN');try{const o=s.map(x=>x._exec());db.exec('COMMIT');return o}catch(e){db.exec('ROLLBACK');throw e}}}};
  return {db,env};
 }

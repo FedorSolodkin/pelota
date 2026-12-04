@@ -11,3 +11,12 @@ export function evidenceLiveMode(env){
  throw Error('invalid EVIDENCE_MODE');
 }
 export const evidenceModeName=liveMode=>liveMode?'live':'test';
+// A production deployment can still run one owner-marked "test deal": only
+// that card reads HighLevel test-mode records, every other card stays live.
+// The switch needs TEST_DEALS_ENABLED="true" and clients.test_deal=1; a staging
+// deployment (already test) is unaffected.
+export function dealLiveMode(env,client){
+ const base=evidenceLiveMode(env);
+ return base&&!(env?.TEST_DEALS_ENABLED==='true'&&Number(client?.test_deal)===1);
+}
+export const testDealsEnabled=env=>env?.TEST_DEALS_ENABLED==='true'&&evidenceLiveMode(env);
