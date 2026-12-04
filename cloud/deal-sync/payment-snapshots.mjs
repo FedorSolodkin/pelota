@@ -1,5 +1,5 @@
 import {fetchInvoice,fetchTransaction} from './ghl-read.mjs';
-import {verifiedInvoiceEvent,expectedInvoiceAmount} from './invoice-proof.mjs';
+import {verifiedInvoiceEvent,expectedInvoiceAmount,aiInvoiceAmount} from './invoice-proof.mjs';
 import {isUsd,matchesUsdAmount} from './money.mjs';
 // Only a previously and independently checked invoice-to-transaction binding is accepted.
 // A missing refund field is unknown, not proof of zero refunds.
@@ -33,4 +33,11 @@ export function currentPaymentEvidence(rows,{dealId,contactId,packageType,now,ma
  const finalPaid=active.some(r=>r.event==='final_paid');
  // A paid 75% invoice alone says nothing about whether the 25% was paid.
  return {depositPaid:depositPaid||fullPaid,finalPaid,websitePaid:fullPaid||(depositPaid&&finalPaid)};
+}
+
+// The first paid monthly AI invoice (OPS-08), bound to this deal and package.
+export function currentAiInvoiceEvidence(rows,{dealId,contactId,packageType,now,maxAge=900,liveMode=true}){
+ if(!dealId||!contactId||!['webai','ai'].includes(packageType)||!Number.isInteger(now)||typeof liveMode!=='boolean')throw Error('invalid evidence scope');
+ const amount=aiInvoiceAmount(packageType),mode=Number(liveMode);
+ return rows.some(r=>r.deal_id===dealId&&r.contact_id===contactId&&r.package_type===packageType&&r.event==='ai_paid'&&r.amount_cents===amount&&r.live_mode===mode&&r.status==='confirmed'&&r.last_error==null&&Number.isInteger(r.checked_at)&&r.checked_at<=now&&now-r.checked_at<=maxAge);
 }

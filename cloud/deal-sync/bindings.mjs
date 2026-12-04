@@ -1,5 +1,5 @@
 import {fetchInvoice,fetchTransaction,fetchBoundDocument,fetchSubscription} from './ghl-read.mjs';
-import {expectedInvoiceAmount} from './invoice-proof.mjs';
+import {bindingAmount} from './invoice-proof.mjs';
 import {dealLiveMode} from './evidence-mode.mjs';
 const valid=s=>typeof s==='string'&&/^[A-Za-z0-9_-]{1,100}$/.test(s);
 const documentPackages={csa:['website','webai'],ai_authorization:['webai','ai']};
@@ -22,8 +22,9 @@ export async function bindEvidence(env,{clientId,version,kind,documentId,documen
  const exists='WHERE EXISTS(SELECT 1 FROM clients WHERE id=? AND highlevel_id=? AND package_type=? AND updated_at=?)';
  let sql,args,recordId,relatedId,purpose;
  if(kind==='invoice'){
-  if(!['website','webai'].includes(client.package_type))throw Error('package has no website invoices');
-  const amount=expectedInvoiceAmount(client.package_type,event);
+  // Website invoices for website/webai; the monthly AI invoice for webai/ai.
+  if(event==='ai_paid'?!['webai','ai'].includes(client.package_type):!['website','webai'].includes(client.package_type))throw Error(event==='ai_paid'?'package has no AI invoices':'package has no website invoices');
+  const amount=bindingAmount(client.package_type,event);
   if(!valid(invoiceId)||!valid(transactionId)||!amount)throw Error('invalid invoice binding');
   const [invoice,tx]=await Promise.all([fetchInvoice(env,invoiceId),fetchTransaction(env,transactionId)]);
   if(invoice.contactDetails?.id!==client.highlevel_id||invoice.liveMode!==liveMode||tx.contactId!==client.highlevel_id||tx.liveMode!==liveMode||tx.entityType!=='invoice'||tx.entityId!==invoiceId)throw Error('invoice identity mismatch');
