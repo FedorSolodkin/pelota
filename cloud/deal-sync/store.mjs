@@ -1,5 +1,5 @@
 import {applyEvent,eventTypes,initialDealState} from './model.mjs';
-import {currentPaymentEvidence} from './payment-snapshots.mjs';
+import {currentPaymentEvidence,currentAiInvoiceEvidence} from './payment-snapshots.mjs';
 import {currentSubscriptionEvidence} from './subscription-snapshots.mjs';
 import {currentDocumentEvidence,documentNeedsReview} from './document-snapshots.mjs';
 const hex=bytes=>Array.from(new Uint8Array(bytes),x=>x.toString(16).padStart(2,'0')).join('');
@@ -42,7 +42,7 @@ export async function projectContact(db,contactId,scope={}){
  }
  if(scope.dealId&&['website','webai'].includes(scope.packageType)&&Number.isInteger(scope.now)){
   const result=await db.prepare('SELECT deal_id,contact_id,package_type,event,amount_cents,live_mode,status,checked_at,last_error FROM payment_snapshots WHERE deal_id=? AND contact_id=?').bind(scope.dealId,contactId).all();
-  const relevant=result.results.filter(x=>x.package_type===scope.packageType&&x.live_mode===mode);
+  const relevant=result.results.filter(x=>x.package_type===scope.packageType&&x.live_mode===mode&&x.event!=='ai_paid');
   const payment=currentPaymentEvidence(relevant,{dealId:scope.dealId,contactId,packageType:scope.packageType,now:scope.now,liveMode});
   if(relevant.length&&!state)state=initialDealState();
   if(state){
@@ -57,11 +57,13 @@ export async function projectContact(db,contactId,scope={}){
   const result=await db.prepare('SELECT deal_id,contact_id,package_type,amount_cents,live_mode,status,checked_at,last_error FROM subscription_snapshots WHERE deal_id=? AND contact_id=?').bind(scope.dealId,contactId).all();
   const relevant=result.results.filter(x=>x.package_type===scope.packageType&&x.live_mode===mode);
   const details={dealId:scope.dealId,contactId,packageType:scope.packageType,now:scope.now,liveMode};
-  const paid=currentSubscriptionEvidence(relevant,details);
-  if(relevant.length&&!state)state=initialDealState();
+  const invoices=(await db.prepare("SELECT deal_id,contact_id,package_type,event,amount_cents,live_mode,status,checked_at,last_error FROM payment_snapshots WHERE deal_id=? AND contact_id=? AND event='ai_paid'").bind(scope.dealId,contactId).all()).results.filter(x=>x.package_type===scope.packageType&&x.live_mode===mode);
+  // Either a verified payment subscription or a verified monthly AI invoice.
+  const paid=currentSubscriptionEvidence(relevant,details)||currentAiInvoiceEvidence(invoices,details);
+  if((relevant.length||invoices.length)&&!state)state=initialDealState();
   if(state){
    if(paid)state=applyEvent(state,{event_id:'snapshot:ai',event:'ai_subscription_paid',occurred_at:new Date(scope.now*1000).toISOString()}).state;
-   state.subscriptionUnverified=relevant.some(x=>!currentSubscriptionEvidence([x],details));
+   state.subscriptionUnverified=relevant.some(x=>!currentSubscriptionEvidence([x],details))||invoices.some(x=>!currentAiInvoiceEvidence([x],details));
    state.confirmedAiSubscription=paid&&!state.subscriptionUnverified;
   }
  }

@@ -38,7 +38,7 @@ async function checkFinalInvoicePayment(env,client,now){
  let mode;try{mode=dealLiveMode(env,client)?'live':'test'}catch{throw Error('Режим проверки оплаты не настроен')}
  const rows=(await env.DB.prepare('SELECT deal_id,contact_id,package_type,event,amount_cents,live_mode,status,checked_at,last_error FROM payment_snapshots WHERE deal_id=? AND contact_id=?').bind(client.id,client.highlevel_id).all()).results;
  const scope={dealId:client.id,contactId:client.highlevel_id,packageType:client.package_type,now,liveMode:mode==='live'};
- const relevant=rows.filter(r=>r.package_type===client.package_type&&r.live_mode===Number(scope.liveMode));
+ const relevant=rows.filter(r=>r.package_type===client.package_type&&r.live_mode===Number(scope.liveMode)&&r.event!=='ai_paid');
  const evidence=currentPaymentEvidence(relevant,scope);
  if(relevant.some(r=>{const p=currentPaymentEvidence([r],scope);return !p.depositPaid&&!p.finalPaid}))throw Error('Данные об оплате требуют повторной сверки');
  if(evidence.websitePaid||evidence.finalPaid)throw Error('Сайт уже оплачен или остаток уже оплачен: счёт на остаток отправлять нельзя');
