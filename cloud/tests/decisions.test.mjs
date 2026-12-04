@@ -156,3 +156,30 @@ test('sandbox confirmation rejects ordinary addresses and never writes to HighLe
   assert.equal(writes,0);
  }finally{globalThis.fetch=original;sql.close()}
 });
+test('owner resolves an uncertain decision from the contact tags without writing to HighLevel',async()=>{
+ const {req,env,sql,id}=fixture(),original=globalThis.fetch;env.OWNER_EMAIL='owner@example.com';
+ let tags=[],writes=0;globalThis.fetch=async(_url,opt={})=>{if(opt.method&&opt.method!=='GET')writes++;if(opt.method==='POST')throw Error('timeout');return Response.json({contact:{...contact(),tags}})};
+ try{
+  const q=await req('preview',{action:'webai_agreed'});assert.equal((await req('confirm',{decision_id:q.decision_id})).status,502);
+  assert.equal(sql.prepare('SELECT status FROM deal_decisions WHERE id=?').get(q.decision_id).status,'uncertain');
+  assert.equal((await req('preview',{action:'ai_continue'})).status,409);
+  writes=0;
+  assert.equal((await req('resolve',{decision_id:q.decision_id},1100,'manager')).status,403);
+  const r=await req('resolve',{decision_id:q.decision_id},1100,'owner@example.com');
+  assert.equal(r.status,200);assert.equal(r.outcome,'expired');assert.equal(writes,0);
+  assert.equal((await req('resolve',{decision_id:q.decision_id},1101,'owner@example.com')).status,409);
+  assert.equal((await req('preview',{action:'ai_continue'},1102)).status,200);
+ }finally{globalThis.fetch=original;sql.close()}
+});
+test('resolve marks the action done when HighLevel already has the tag and blocks a repeat',async()=>{
+ const {req,env,sql,id}=fixture(),original=globalThis.fetch;env.OWNER_EMAIL='owner@example.com';
+ let tags=[];globalThis.fetch=async(_url,opt={})=>{if(opt.method==='POST'){tags=['peloni-deal-webai-agreed'];return new Response('',{status:500})}return Response.json({contact:{...contact(),tags}})};
+ try{
+  const q=await req('preview',{action:'webai_agreed'});assert.equal((await req('confirm',{decision_id:q.decision_id})).status,502);
+  const r=await req('resolve',{decision_id:q.decision_id},1100,'owner@example.com');
+  assert.equal(r.outcome,'done');assert.equal(r.tag_present,true);
+  assert.equal(sql.prepare("SELECT count(*) n FROM deal_sync_events WHERE event_id=?").get(q.decision_id).n,1);
+  assert.equal(sql.prepare("SELECT count(*) n FROM client_events WHERE client_id=? AND kind='decision_resolved'").get(id).n,1);
+  assert.notEqual((await req('preview',{action:'webai_agreed'},1101)).status,200);
+ }finally{globalThis.fetch=original;sql.close()}
+});

@@ -44,15 +44,45 @@ async function checkFinalInvoicePayment(env,client,now){
  if(evidence.websitePaid||evidence.finalPaid)throw Error('Сайт уже оплачен или остаток уже оплачен: счёт на остаток отправлять нельзя');
  if(!evidence.depositPaid)throw Error('Сначала подтвердите предоплату по счёту и транзакции');
 }
+const journalEvents={website_agreed:'website_agreed',webai_agreed:'website_agreed',website_approved:'website_approved',ai_continue:'ai_continue_approved',ai_decline:'ai_declined'};
+// An uncertain or stuck write blocks every further action for the contact
+// (unique index deal_decisions_active). The owner resolves it here after the
+// CRM re-reads the contact: the HighLevel workflows start only when the tag is
+// added, so a present tag means the action happened and a missing tag means it
+// did not. Nothing is sent to HighLevel from this route.
+async function resolveDecision(env,user,data,now){
+ if(user!==String(env.OWNER_EMAIL||'').toLowerCase())return json({error:'Только владелец может снимать блокировку действия'},403);
+ if(!validId(data?.id)||!validId(data?.decision_id))return json({error:'Некорректный запрос'},400);
+ if(!env.HIGHLEVEL_API_TOKEN||!env.HIGHLEVEL_LOCATION_ID)return json({error:'Подключение HighLevel недоступно'},503);
+ const db=env.DB;
+ const decision=await db.prepare("SELECT * FROM deal_decisions WHERE id=? AND client_id=? AND (status='uncertain' OR (status='sending' AND updated_at<=?))").bind(data.decision_id,data.id,now-600).first();
+ if(!decision)return json({error:'Нет действия с неизвестным результатом'},409);
+ let preview;try{preview=JSON.parse(decision.preview)}catch{return json({error:'Не удалось прочитать сохранённое действие'},409)}
+ const tag=String(preview?.tag||'').trim().toLowerCase();if(!tag)return json({error:'Не удалось прочитать сохранённое действие'},409);
+ let contact;try{contact=await contactFor(env,decision.contact_id)}catch(e){return json({error:e.message||'Не удалось проверить контакт'},502)}
+ if(!Array.isArray(contact.tags)||contact.tags.some(x=>typeof x!=='string'))return json({error:'Не удалось проверить метки HighLevel'},502);
+ const present=contact.tags.some(x=>x.trim().toLowerCase()===tag);
+ const already=await db.prepare("SELECT id FROM deal_decisions WHERE contact_id=? AND action=? AND status='done'").bind(decision.contact_id,decision.action).first();
+ const outcome=present&&!already?'done':'expired';
+ const stmts=[db.prepare("UPDATE deal_decisions SET status=?,updated_at=? WHERE id=? AND status=?").bind(outcome,now,decision.id,decision.status)];
+ const eventType=journalEvents[decision.action];
+ if(outcome==='done'&&eventType){const event={deal_id:decision.client_id,contact_id:decision.contact_id,event:eventType,occurred_at:new Date(now*1000).toISOString()},hash=await eventFingerprint(event);
+  stmts.push(db.prepare("INSERT INTO deal_sync_events(source,event_id,deal_id,contact_id,event,occurred_at,payload_hash,received_at) SELECT 'crm_decision',?,?,?,?,?,?,? WHERE changes()=1").bind(decision.id,event.deal_id,event.contact_id,event.event,event.occurred_at,hash,now));}
+ stmts.push(db.prepare("INSERT INTO client_events(id,client_id,actor,kind,body,created_at) SELECT ?,?,?,'decision_resolved',?,? WHERE changes()=1").bind(crypto.randomUUID(),decision.client_id,user,`${decision.action}: ${present?'метка найдена в HighLevel':'метки нет в HighLevel'} → ${outcome==='done'?'выполнено':'снято без отправки'}`,now));
+ const saved=await db.batch(stmts);
+ if(saved[0].meta.changes!==1)return json({error:'Действие уже изменилось. Обновите карточку'},409);
+ return json({ok:true,outcome,tag_present:present,message:outcome==='done'?'Метка есть в HighLevel: действие отмечено выполненным, блокировка снята.':'Метки нет в HighLevel: действие снято без отправки, блокировка снята. Проверьте историю процесса перед повтором.'});
+}
 export async function decisionsApi(req,env,user,data,url,now){
  const simulated=env.GHL_DECISIONS_SIMULATED==='true';
  const simulatedContact=contact=>typeof contact.email==='string'&&contact.email.trim().toLowerCase().endsWith('@example.invalid');
  if(req.method==='GET'&&url.pathname==='/api/client-decisions'){
   const id=url.searchParams.get('id');if(!validId(id))return json({error:'Некорректный клиент'},400);
-  const rows=await env.DB.prepare('SELECT action,actor,status,created_at,updated_at FROM deal_decisions WHERE client_id=? ORDER BY created_at DESC LIMIT 50').bind(id).all();
+  const rows=await env.DB.prepare('SELECT id,action,actor,status,created_at,updated_at FROM deal_decisions WHERE client_id=? ORDER BY created_at DESC LIMIT 50').bind(id).all();
   return json({decisions:rows.results,simulated,enabled:env.GHL_DECISIONS_ENABLED==='true',allowed:env.GHL_DECISIONS_ENABLED==='true'?[...allowedDecisions(env)]:[]});
  }
- if(req.method!=='POST'||!['/api/client-decision-preview','/api/client-decision-confirm','/api/client-decision-cancel'].includes(url.pathname))return null;
+ if(req.method!=='POST'||!['/api/client-decision-preview','/api/client-decision-confirm','/api/client-decision-cancel','/api/client-decision-resolve'].includes(url.pathname))return null;
+ if(url.pathname==='/api/client-decision-resolve')return resolveDecision(env,user,data,now);
  if(env.GHL_DECISIONS_ENABLED!=='true')return json({error:'Действия HighLevel временно недоступны: проверка процессов ещё не завершена'},503);
  if(!env.HIGHLEVEL_API_TOKEN||(!simulated&&!env.HIGHLEVEL_WRITE_TOKEN)||!env.HIGHLEVEL_LOCATION_ID)return json({error:'Действия HighLevel не настроены'},503);
  if(url.pathname.endsWith('preview')&&!allowedDecisions(env).has(data?.action))return json({error:'Это действие ещё не согласовано для отправки в HighLevel'},403);
