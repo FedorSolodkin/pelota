@@ -17,6 +17,7 @@ export const evidenceModeName=liveMode=>liveMode?'live':'test';
 // deployment (already test) is unaffected.
 export function dealLiveMode(env,client){
  const base=evidenceLiveMode(env);
+ if(base&&Number(client?.test_deal)===1&&env?.TEST_DEALS_ENABLED!=='true')throw Error('test deal mode disabled');
  return base&&!(env?.TEST_DEALS_ENABLED==='true'&&Number(client?.test_deal)===1);
 }
 export const testDealsEnabled=env=>env?.TEST_DEALS_ENABLED==='true'&&evidenceLiveMode(env);

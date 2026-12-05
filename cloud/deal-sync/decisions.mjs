@@ -90,6 +90,7 @@ export async function decisionsApi(req,env,user,data,url,now){
  const db=env.DB;
  const client=await db.prepare('SELECT * FROM clients WHERE id=? AND owner=? AND reserved_until>?').bind(data.id,user,now).first();
  if(!client)return json({error:'Сначала возьмите клиента в работу'},409);
+ if(Number(client.test_deal)===1&&env.TEST_DEALS_ENABLED!=='true')return json({error:'Test deal actions are disabled'},403);
  if(!client.highlevel_id)return json({error:'Сохраните привязку контакта HighLevel'},400);
  if(url.pathname.endsWith('cancel')){
   if(!validId(data.decision_id))return json({error:'Некорректное подтверждение'},400);

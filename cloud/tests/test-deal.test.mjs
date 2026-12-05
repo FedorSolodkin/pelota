@@ -89,8 +89,7 @@ test('the mode cannot change once a record is bound, and switching the feature o
   env.TEST_DEALS_ENABLED='false';
   assert.deepEqual(await reconcileDuePayments(env,1200),{checked:0,errors:0});
   const card=await api('/api/client-deal-streams?id='+DEAL,null,1201);
-  assert.equal(card.evidence_mode,'live','feature off: the card falls back to live and shows nothing');
-  assert.equal(card.streams,null);
+  assert.equal(card.status,503,'disabled test deals never fall back to live mode');
  }finally{hl.restore();sql.close()}
 });
 
