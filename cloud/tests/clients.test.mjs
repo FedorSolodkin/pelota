@@ -97,7 +97,7 @@ test('invoice discovery is owner-only and returns unconfirmed candidates scoped 
  try{
   assert.equal((await request('/api/client-invoice-candidates?id='+id+'&mode=test')).status,403);
   globalThis.fetch=async url=>{const u=new URL(url);assert.equal(u.searchParams.get('contactId'),'contact123');return Response.json(u.pathname==='/invoices/'?{invoices:[{_id:'inv',altId:'expected',altType:'location',contactDetails:{id:'contact123'},liveMode:false,status:'paid'}],total:1}:{data:[{_id:'tx',altId:'expected',altType:'location',contactId:'contact123',liveMode:false,entityType:'invoice',entityId:'inv'}],totalCount:1})};
-  const found=await request('/api/client-invoice-candidates?id='+id+'&mode=test',null,'owner@example.com');assert.equal(found.status,200);assert.deepEqual(found.candidates[0].transactionIds,['tx']);assert.match(found.notice,/не подтверждение оплаты/);
+  const found=await request('/api/client-invoice-candidates?id='+id+'&mode=test',null,'owner@example.com');assert.equal(found.status,200);assert.deepEqual(found.candidates[0].transactionIds,['tx']);assert.match(found.notice,/do not confirm payment/);
   assert.equal((await request('/api/client-invoice-candidates?id='+id+'&mode=other',null,'owner@example.com')).status,400);
  }finally{globalThis.fetch=original;delete env.OWNER_EMAIL;delete env.HIGHLEVEL_API_TOKEN;delete env.HIGHLEVEL_LOCATION_ID}
 });

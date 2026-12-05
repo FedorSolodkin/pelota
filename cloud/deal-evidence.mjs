@@ -1,22 +1,22 @@
 // Read-only indicators from GHL contact tags; a tag is not proof of a payment or signature.
 const website=[
- ['peloni-stage-contract-sent','Метка: договор отправлен'],
- ['peloni-stage-contract-signed','Метка: договор подписан — проверьте документ'],
- ['peloni-deposit-paid','Метка: предоплата — проверьте платёж'],
- ['peloni-stage-in-development','Метка: сайт в разработке'],
- ['peloni-stage-site-ready','Метка: сайт готов'],
- ['peloni-final-paid','Метка: остаток оплачен — проверьте платёж'],
- ['peloni-full-paid','Метка: полная оплата — проверьте платёж']
+ ['peloni-stage-contract-sent',"Tag: contract sent"],
+ ['peloni-stage-contract-signed',"Label: the contract has been signed - check the document"],
+ ['peloni-deposit-paid',"Tag: prepayment - check payment"],
+ ['peloni-stage-in-development',"Tag: site under development"],
+ ['peloni-stage-site-ready',"Tag: site ready"],
+ ['peloni-final-paid',"Tag: balance paid - check payment"],
+ ['peloni-full-paid',"Tag: full payment - check payment"]
 ];
 const ai=[
- ['peloni-ai-trial-started','Метка: запуск AI Trial — проверьте связь со сделкой'],
- ['peloni-stage-ai-continue','Метка: продолжение AI'],
- ['peloni-ai-auth-sent','Метка: согласие на AI отправлено'],
- ['peloni-ai-consent-signed','Метка: согласие на AI подписано — проверьте документ'],
- ['peloni-stage-ai-consent-signed','Метка: этап подписания согласия на AI'],
- ['peloni-ai-billing-sent','Метка: выставлен счёт за AI — проверьте оплату'],
- ['peloni-ai-trial-cancelled','Метка: AI Trial отменён'],
- ['peloni-stage-declined','Метка: отказ от AI']
+ ['peloni-ai-trial-started',"Tag: AI trial started — verify it belongs to this deal"],
+ ['peloni-stage-ai-continue',"Label: continuation of AI"],
+ ['peloni-ai-auth-sent',"Label: AI consent submitted"],
+ ['peloni-ai-consent-signed',"Label: AI consent signed - check document"],
+ ['peloni-stage-ai-consent-signed',"Tag: stage of signing consent to AI"],
+ ['peloni-ai-billing-sent',"Tag: AI invoiced - check payment"],
+ ['peloni-ai-trial-cancelled',"Tag: AI Trial canceled"],
+ ['peloni-stage-declined',"Tag: AI rejection"]
 ];
 export function evidence(contact){
  const tags=new Set((Array.isArray(contact.tags)?contact.tags:[]).filter(x=>typeof x==='string').map(x=>x.toLowerCase()));

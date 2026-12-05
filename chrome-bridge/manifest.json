@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
-  "name": "Peloni — помощник звонков",
+  "name": "Peloni — Call Assistant",
   "version": "0.1.1",
-  "description": "Открывает диалер HighLevel и подставляет номер из локального кабинета Peloni.",
+  "description": "Opens the HighLevel dialer and enters the number from the Peloni operator portal.",
   "permissions": ["tabs"],
   "host_permissions": ["http://127.0.0.1:8787/*", "https://operators.peloni.us/*", "https://app.gohighlevel.com/*"],
   "background": {"service_worker": "background.js"},

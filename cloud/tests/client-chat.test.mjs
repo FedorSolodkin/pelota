@@ -22,7 +22,7 @@ test('operator message reaches the administrator and the other operators of the 
  const r=await call('/api/client-message',ANNA,{id:CARD,topic:'before_demo',body:'Клиент хочет синие цвета и фото команды'});
  assert.equal(r.status,200);assert.equal(r.notified,2);
  assert.equal(inbox(ANNA).length,0);
- const [admin]=inbox(ADMIN);assert.equal(admin.kind,'message');assert.equal(admin.client_id,CARD);assert.match(admin.body,/anna@example.com · Fictional Roofing · Пожелания перед демо: Клиент хочет синие/);
+ const [admin]=inbox(ADMIN);assert.equal(admin.kind,'message');assert.equal(admin.client_id,CARD);assert.match(admin.body,/anna@example.com · Fictional Roofing · Requests before demo: Клиент хочет синие/);
  assert.equal(inbox(BORIS).length,1); // current holder of the card
  db.close();
 });
@@ -32,11 +32,11 @@ test('administrator message reaches the card creator, the holder and anyone who 
  await call('/api/client-message','carol@example.com',{id:CARD,topic:'general',body:'Перезвонить в пятницу'});
  const r=await call('/api/client-message',ADMIN,{id:CARD,topic:'site_feedback',body:'Обновил главную, посмотрите'});
  assert.equal(r.notified,3);
- for(const u of [ANNA,BORIS,'carol@example.com'])assert.match(inbox(u).at(-1).body,/^Администратор · Fictional Roofing · Замечания по сайту: Обновил главную/);
+ for(const u of [ANNA,BORIS,'carol@example.com'])assert.match(inbox(u).at(-1).body,/^Administrator · Fictional Roofing · Website feedback: Обновил главную/);
  assert.equal(inbox(ADMIN).length,1); // only Carol's message, not their own
  const thread=await call('/api/client-messages?id='+CARD,ANNA);
  assert.deepEqual(thread.messages.map(m=>[m.author,m.topic,m.fromAdmin]),[['carol@example.com','general',false],[ADMIN,'site_feedback',true]]);
- assert.equal(thread.isAdmin,false);assert.equal(thread.topics.demo_feedback,'Замечания по демо');
+ assert.equal(thread.isAdmin,false);assert.equal(thread.topics.demo_feedback,'Demo feedback');
  db.close();
 });
 
@@ -75,7 +75,7 @@ test('a new or updated demo or site link notifies the operators of the card, not
  assert.equal(await save({id:CARD,kind:'demo',url:'https://demo.example/1',revision:0},100),200);
  assert.equal(await save({id:CARD,kind:'demo',url:'https://demo.example/2',revision:1},101),200);
  assert.equal(await save({id:CARD,kind:'site',url:'https://site.example',revision:0},102),200);
- assert.deepEqual(inbox(ANNA).map(n=>[n.kind,n.body]),[['demo_updated','Добавлено демо · Fictional Roofing'],['demo_updated','Обновлено демо · Fictional Roofing'],['site_updated','Добавлен сайт · Fictional Roofing']]);
+ assert.deepEqual(inbox(ANNA).map(n=>[n.kind,n.body]),[['demo_updated','Demo added · Fictional Roofing'],['demo_updated','Demo updated · Fictional Roofing'],['site_updated','Website added · Fictional Roofing']]);
  assert.equal(inbox(BORIS).length,3);assert.equal(inbox(ADMIN).length,0);
  // A rejected (stale) save sends nothing.
  assert.equal(await save({id:CARD,kind:'demo',url:'https://demo.example/3',revision:1},103),409);

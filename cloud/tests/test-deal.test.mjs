@@ -108,6 +108,6 @@ test('website approval on a test deal accepts a confirmed test deposit; a live c
   const preview=await api('/api/client-decision-preview',{id:DEAL,action:'website_approved'},1002);
   assert.ok(preview.decision_id,JSON.stringify(preview));
   const live=await api('/api/client-decision-preview',{id:LIVE,action:'website_approved'},1003);
-  assert.equal(live.status,409);assert.match(live.error,/предоплату/);
+  assert.equal(live.status,409);assert.match(live.error,/Verify the deposit/);
  }finally{globalThis.fetch=evidence;hl.restore()}
 });

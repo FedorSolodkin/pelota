@@ -16,6 +16,6 @@ test('email restrictions include global and channel DND or workflow flag',()=>{
 test('AI-09 trigger is displayed as a contact tag rather than verified deal evidence',()=>{
  const result=evidence({tags:['peloni-ai-trial-started','peloni-ai-trial-cancelled']});
  assert.deepEqual(result.ai.map(x=>x.tag),['peloni-ai-trial-started','peloni-ai-trial-cancelled']);
- assert.match(result.ai[0].label,/проверьте связь со сделкой/);
+ assert.match(result.ai[0].label,/verify it belongs to this deal/);
  assert.equal(result.website.length,0);
 });

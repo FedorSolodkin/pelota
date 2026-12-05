@@ -3,11 +3,11 @@ import {evidenceLiveMode} from './deal-sync/evidence-mode.mjs';
 const json=(data,status=200)=>new Response(JSON.stringify(data),{status,headers:{'content-type':'application/json; charset=utf-8','cache-control':'no-store','x-content-type-options':'nosniff'}});
 export async function analyticsApi(req,env,user,url){
  if(req.method!=='GET'||url.pathname!=='/api/analytics')return null;
- if(!env.OWNER_EMAIL||user!==String(env.OWNER_EMAIL).toLowerCase())return json({error:'Только администратор может просматривать аналитику'},403);
+ if(!env.OWNER_EMAIL||user!==String(env.OWNER_EMAIL).toLowerCase())return json({error:"Only the administrator can view analytics"},403);
  const rawStart=url.searchParams.get('start'),rawEnd=url.searchParams.get('end');
- if(!/^\d+$/.test(rawStart||'')||!/^\d+$/.test(rawEnd||''))return json({error:'Выберите корректный период'},400);
+ if(!/^\d+$/.test(rawStart||'')||!/^\d+$/.test(rawEnd||''))return json({error:"Select the correct period"},400);
  const start=Number(rawStart),end=Number(rawEnd);
- if(!Number.isSafeInteger(start)||!Number.isSafeInteger(end)||start<0||end<=start||end-start>366*86400)return json({error:'Выберите период не более 366 дней'},400);
+ if(!Number.isSafeInteger(start)||!Number.isSafeInteger(end)||start<0||end<=start||end-start>366*86400)return json({error:"Select a period of no more than 366 days"},400);
  const calls=await env.DB.prepare("SELECT operator, count(*) AS calls, sum(CASE WHEN result='connected' THEN 1 ELSE 0 END) AS connected, sum(CASE WHEN result='no_answer' THEN 1 ELSE 0 END) AS no_answer, sum(CASE WHEN result='declined' THEN 1 ELSE 0 END) AS declined FROM calls WHERE created_at>=? AND created_at<? GROUP BY operator ORDER BY operator").bind(start,end).all();
  const events=await env.DB.prepare("SELECT actor, count(DISTINCT CASE WHEN body='interested' THEN client_id END) AS clients_created, count(DISTINCT CASE WHEN body='meeting' THEN client_id END) AS meetings FROM client_events WHERE kind='status' AND body IN ('interested','meeting') AND client_id NOT IN (SELECT id FROM clients WHERE test_deal=1) AND created_at>=? AND created_at<? GROUP BY actor").bind(start,end).all();
  const totals0=await env.DB.prepare("SELECT count(DISTINCT CASE WHEN body='interested' THEN client_id END) AS clients_created, count(DISTINCT CASE WHEN body='meeting' THEN client_id END) AS meetings FROM client_events WHERE kind='status' AND body IN ('interested','meeting') AND client_id NOT IN (SELECT id FROM clients WHERE test_deal=1) AND created_at>=? AND created_at<?").bind(start,end).first();
@@ -49,7 +49,7 @@ async function dealFunnel(env,start,end,now,maxAge=900){
   env.DB.prepare(`SELECT ${creator} AS operator,p.deal_id,p.package_type,p.event,p.amount_cents,p.status,p.checked_at,p.last_error,(SELECT min(a.created_at) FROM evidence_binding_audit a WHERE a.kind='invoice' AND a.record_id=p.invoice_id AND a.deal_id=p.deal_id AND a.live_mode=p.live_mode) AS bound_at FROM payment_snapshots p JOIN clients c ON c.id=p.deal_id AND c.highlevel_id=p.contact_id AND c.package_type=p.package_type WHERE c.test_deal=0 AND p.live_mode=?`).bind(mode).all(),
   env.DB.prepare(`SELECT ${creator} AS operator,s.deal_id,s.package_type,'subscription' AS event,s.amount_cents,s.status,s.checked_at,s.last_error,(SELECT min(a.created_at) FROM evidence_binding_audit a WHERE a.kind='subscription' AND a.record_id=s.subscription_id AND a.deal_id=s.deal_id AND a.live_mode=s.live_mode) AS bound_at FROM subscription_snapshots s JOIN clients c ON c.id=s.deal_id AND c.highlevel_id=s.contact_id AND c.package_type=s.package_type WHERE c.test_deal=0 AND s.live_mode=?`).bind(mode).all()
  ]);
- const byOperator=new Map(),get=op=>{const k=op||'(без оператора)';if(!byOperator.has(k))byOperator.set(k,Object.fromEntries(FUNNEL_KEYS.map(x=>[x,0])));return byOperator.get(k)};
+ const byOperator=new Map(),get=op=>{const k=op||"(without operator)";if(!byOperator.has(k))byOperator.set(k,Object.fromEntries(FUNNEL_KEYS.map(x=>[x,0])));return byOperator.get(k)};
  for(const r of demos.results)get(r.operator).demos_ready+=r.n;
  for(const r of stages.results){const row=get(r.operator);row.demos_done+=r.demos_done;row.deals+=r.deals}
  const expected=r=>r.event==='subscription'?({ai:49900,webai:44900}[r.package_type]??null):bindingAmount(r.package_type,r.event);

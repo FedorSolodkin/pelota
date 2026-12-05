@@ -52,7 +52,7 @@ test('a verified full payment blocks a final invoice even when a deposit is also
   sql.prepare("UPDATE clients SET package_type='website' WHERE id=?").run(id);
   const insert=sql.prepare("INSERT INTO payment_snapshots(invoice_id,transaction_id,deal_id,contact_id,package_type,event,amount_cents,live_mode,status,checked_at) VALUES(?,?,?,'abc','website',?,?,1,'confirmed',1000)");
   insert.run('deposit','tx1',id,'deposit_paid',19675);insert.run('full','tx2',id,'full_paid',78700);
-  const result=await req('preview',{action:'website_approved'});assert.equal(result.status,409);assert.match(result.error,/уже оплачен/);
+  const result=await req('preview',{action:'website_approved'});assert.equal(result.status,409);assert.match(result.error,/already been paid/);
  }finally{globalThis.fetch=original;sql.close()}
 });
 test('a paid final invoice blocks another final invoice even without deposit proof',async()=>{
@@ -60,7 +60,7 @@ test('a paid final invoice blocks another final invoice even without deposit pro
  try{
   sql.prepare("INSERT INTO payment_snapshots(invoice_id,transaction_id,deal_id,contact_id,package_type,event,amount_cents,live_mode,status,checked_at) VALUES('final','final-tx',?,'abc','webai','final_paid',74775,1,'confirmed',1000)").run(id);
   const result=await req('preview',{action:'website_approved'});
-  assert.equal(result.status,409);assert.match(result.error,/остаток уже оплачен/);
+  assert.equal(result.status,409);assert.match(result.error,/remaining balance has already been paid/);
  }finally{sql.close()}
 });
 test('decision writes remain disabled unless explicitly enabled',async()=>{

@@ -54,12 +54,12 @@ test('a contact created by an operator is assigned to that operator in HighLevel
   return Response.json({contacts:[]})};
  f.sql.prepare("UPDATE clients SET owner='operator@example.com'").run();
  const r=await create(f.env,{clientId:f.clientId,user:'operator@example.com',now:100},{request});
- assert.equal(r.status,'created');assert.deepEqual(r.assignment,{status:'assigned',reason:null,message:'Контакт назначен вам в HighLevel.'});
+ assert.equal(r.status,'created');assert.deepEqual(r.assignment,{status:'assigned',reason:null,message:'The contact is assigned to you in HighLevel.'});
  assert.deepEqual(puts,[{assignedTo:'u-op'}]);
  // If the operator has no HighLevel user, the contact is still created and linked; the reason is shown.
  const g=fixture();g.env.CONTACT_ASSIGN_ENABLED='true';g.sql.prepare("UPDATE clients SET owner='nobody@example.com'").run();
  const contact2={id:'new',locationId:'sandbox',email:'user@example.com'};
  const r2=await create(g.env,{clientId:g.clientId,user:'nobody@example.com',now:100},{request:async(url,opt={})=>{const path=new URL(url).pathname;if(opt.method==='POST')return Response.json({contact:contact2});if(path==='/users/')return Response.json({users:[]});if(path==='/contacts/new')return Response.json({contact:contact2});return Response.json({contacts:[]})}});
- assert.equal(r2.status,'created');assert.equal(r2.assignment.reason,'operator_not_in_highlevel');assert.match(r2.assignment.message,/нет пользователя с вашей почтой/);
+ assert.equal(r2.status,'created');assert.equal(r2.assignment.reason,'operator_not_in_highlevel');assert.match(r2.assignment.message,/No HighLevel user matches your email/);
  assert.equal(g.sql.prepare('SELECT highlevel_id FROM clients').get().highlevel_id,'new');
 });

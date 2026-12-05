@@ -60,10 +60,10 @@ export async function assignContactToOperator(env,{contactId,operatorEmail},{req
  }catch{return {status:'failed',reason:'not_confirmed'}}
 }
 export const assignmentMessages={
- assigned:'Контакт назначен вам в HighLevel.',
- already:'Контакт уже назначен вам в HighLevel.',
- operator_not_in_highlevel:'Контакт не назначен: в HighLevel нет пользователя с вашей почтой. Обратитесь к администратору.',
- ambiguous_highlevel_user:'Контакт не назначен: в HighLevel несколько пользователей с вашей почтой. Обратитесь к администратору.',
- not_confirmed:'Не удалось подтвердить назначение в HighLevel. Проверьте контакт; повторное «Взять в работу» безопасно.',
- failed:'Не удалось назначить контакт в HighLevel. Карточка взята в работу; повторите позже.',
+ assigned:"The contact is assigned to you in HighLevel.",
+ already:"The contact is already assigned to you in HighLevel.",
+ operator_not_in_highlevel:"No HighLevel user matches your email. Contact your administrator.",
+ ambiguous_highlevel_user:"Contact not assigned: HighLevel has several users with your email. Contact your administrator.",
+ not_confirmed:"Failed to confirm assignment at HighLevel. Check the contact; Repeated “Take to work” is safe.",
+ failed:"Could not assign the contact in HighLevel. You still own the CRM record. Try again later.",
 };

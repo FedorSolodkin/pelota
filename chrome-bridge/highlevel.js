@@ -7,14 +7,14 @@ chrome.runtime.onMessage.addListener((message,sender,sendResponse) => {
     let input=getInput();
     if(!input){
       const button=[...document.querySelectorAll('button[aria-label="Voice Calling"]')].find(visible);
-      if(!button)return {ok:false,error:'Кнопка телефона не найдена. Откройте рабочее пространство Peloni Digital.'};
+      if(!button)return {ok:false,error:'Phone button not found. Open the Peloni Digital workspace.'};
       button.click();
     }
     for(let i=0;i<60&&!input;i++){await new Promise(r=>setTimeout(r,100)); input=getInput();}
-    if(!input)return {ok:false,error:'Телефонная панель не открылась. Откройте её вручную и проверьте доступ к микрофону.'};
+    if(!input)return {ok:false,error:'The dialer did not open. Open it manually and check microphone access.'};
     const setter=Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set;
     setter.call(input,message.phone); input.dispatchEvent(new Event('input',{bubbles:true})); input.dispatchEvent(new Event('change',{bubbles:true})); input.focus();
     await new Promise(r=>setTimeout(r,150));
-    return visible(input)&&input.value.replace(/\D/g,'')===message.phone.replace(/\D/g,'') ? {ok:true} : {ok:false,error:'Не удалось подставить номер. Скопируйте его вручную.'};
-  })().then(sendResponse).catch(()=>sendResponse({ok:false,error:'Не удалось подготовить звонок.'})); return true;
+    return visible(input)&&input.value.replace(/\D/g,'')===message.phone.replace(/\D/g,'') ? {ok:true} : {ok:false,error:'Could not enter the number. Copy it manually.'};
+  })().then(sendResponse).catch(()=>sendResponse({ok:false,error:'Could not prepare the call.'})); return true;
 });

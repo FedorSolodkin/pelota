@@ -7,7 +7,7 @@
  window.peloniNav=set;
  el('showQueue').addEventListener('click',()=>set('calls'));
  el('showClients').addEventListener('click',()=>set('clients'));
- const analytics=()=>el('showAnalytics')||[...document.querySelectorAll('#app nav button')].find(b=>b.textContent.trim()==='Аналитика');
+ const analytics=()=>el('showAnalytics')||[...document.querySelectorAll('#app nav button')].find(b=>b.textContent.trim()==="Analytics");
  const hookAnalytics=()=>{const b=analytics();if(b&&!b.dataset.nav){b.dataset.nav='1';b.addEventListener('click',()=>set('analytics'))}};hookAnalytics();
  async function restore(){
   const [view,id]=location.hash.slice(1).split('/');

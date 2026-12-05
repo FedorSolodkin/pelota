@@ -91,9 +91,9 @@ test('«Взять в работу» claims the card, assigns in HighLevel, logs
   let hl=fakeHighLevel();globalThis.fetch=hl.request;
   let r=await claim('11111111-1111-4111-8111-111111111111','anna@example.com',1000);
   assert.equal(r.status,200);assert.equal(r.client.owner,'anna@example.com');assert.equal(r.client.highlevel_id,undefined);
-  assert.deepEqual(r.assignment,{status:'assigned',reason:null,message:'Контакт назначен вам в HighLevel.'});
+  assert.deepEqual(r.assignment,{status:'assigned',reason:null,message:'The contact is assigned to you in HighLevel.'});
   assert.equal(hl.state.contact.assignedTo,'u-anna');
-  assert.deepEqual(events('11111111-1111-4111-8111-111111111111'),[{actor:'anna@example.com',body:'HighLevel: контакт назначен оператору anna@example.com'}]);
+  assert.deepEqual(events('11111111-1111-4111-8111-111111111111'),[{actor:'anna@example.com',body:'HighLevel: contact assigned to anna@example.com'}]);
   // Taking it again: no second write, no second log line.
   r=await claim('11111111-1111-4111-8111-111111111111','anna@example.com',1100);
   assert.equal(r.assignment.status,'already');assert.equal(hl.state.puts.length,1);assert.equal(events('11111111-1111-4111-8111-111111111111').length,1);
@@ -103,8 +103,8 @@ test('«Взять в работу» claims the card, assigns in HighLevel, logs
   hl=fakeHighLevel({down:true,assignedTo:'u-anna'});globalThis.fetch=hl.request;
   r=await claim('11111111-1111-4111-8111-111111111111','boris@example.com',3000);
   assert.equal(r.status,200);assert.equal(r.client.owner,'boris@example.com');assert.equal(r.assignment.status,'failed');
-  assert.match(r.assignment.message,/Карточка взята в работу/);
-  assert.match(events('11111111-1111-4111-8111-111111111111').at(-1).body,/не назначен оператору boris@example.com \(users_unavailable\)/);
+  assert.match(r.assignment.message,/You still own the CRM record/);
+  assert.match(events('11111111-1111-4111-8111-111111111111').at(-1).body,/not assigned to boris@example.com \(users_unavailable\)/);
   // A card without a linked contact: claimed, nothing sent.
   r=await claim('22222222-2222-4222-8222-222222222222','anna@example.com',1000);
   assert.equal(r.status,200);assert.equal(r.assignment.status,'skipped');assert.equal(r.assignment.message,'');
