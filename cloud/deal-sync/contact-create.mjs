@@ -1,5 +1,6 @@
 import {lookupContactByEmail} from './contact-lookup.mjs';
 import {eventFingerprint} from './store.mjs';
+import {assignContactToOperator,assignmentMessages} from './contact-assign.mjs';
 const validId=s=>typeof s==='string'&&/^[a-f0-9-]{36}$/.test(s);
 const validContactId=s=>typeof s==='string'&&/^[A-Za-z0-9_-]{1,100}$/.test(s);
 export async function createLinkedContact(env,{clientId,user,now,expectedUpdatedAt},{request=fetch,clock=()=>Math.floor(Date.now()/1000)}={}){
@@ -32,7 +33,14 @@ export async function createLinkedContact(env,{clientId,user,now,expectedUpdated
    db.prepare("INSERT INTO deal_sync_events(source,event_id,deal_id,contact_id,event,occurred_at,payload_hash,received_at) SELECT 'crm_binding',?,?,?,?,?,?,? WHERE changes()=1").bind(id,clientId,contact.id,event.event,event.occurred_at,hash,now),
    db.prepare("UPDATE contact_creation_attempts SET status='done',contact_id=?,updated_at=? WHERE id=? AND status='sending' AND changes()=1").bind(contact.id,now,id)
   ]);
-  if(update.every(r=>r.meta.changes===1))return {status:'created',contact_id:contact.id};
+  if(update.every(r=>r.meta.changes===1)){
+   // A HighLevel user limited to assigned contacts cannot even open a new,
+   // unassigned contact ("Contact not found"), so assign it to its creator at
+   // once. The contact stays created and linked even if this step fails.
+   let assignment;try{assignment=await assignContactToOperator(env,{contactId:contact.id,operatorEmail:user},{request})}catch{assignment={status:'failed',reason:'request_failed'}}
+   const message=assignment.status==='failed'?assignmentMessages[assignment.reason]||assignmentMessages.failed:assignmentMessages[assignment.status]||'';
+   return {status:'created',contact_id:contact.id,assignment:{status:assignment.status,reason:assignment.reason||null,message}};
+  }
  }catch{}
  await db.prepare("UPDATE contact_creation_attempts SET status='uncertain',updated_at=? WHERE id=? AND status='sending'").bind(now,id).run();
  return {status:'uncertain'};
