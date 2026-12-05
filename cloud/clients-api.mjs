@@ -1,3 +1,4 @@
+import {scoped,isAdmin} from './client-access.mjs';
 import {evidence} from './deal-evidence.mjs';
 import {stages} from './client-stages.mjs';
 import {decisionsApi} from './deal-sync/decisions.mjs';
@@ -19,6 +20,7 @@ function values(data){return fields.map((f)=>clean(data[f],f==='address'?500:f==
 function validate(vals){if(!vals[0])return "Please enter your company name";if(vals[6]&&!/^[a-zA-Z0-9_-]{1,100}$/.test(vals[6]))return "Invalid Contact ID HighLevel";return ''}
 export async function clientsApi(req,env,user,data,url,now){
  const db=env.DB, path=url.pathname;
+ const isolation=env.OPERATOR_CLIENT_ISOLATION==='true', personal=scoped(env,user);
  const decision=await decisionsApi(req,env,user,data,url,now);if(decision)return decision;
  if(req.method==='GET'&&path==='/api/client-evidence-bind-status'){
   // With ?id= the mode is the card's own (a test deal reads test records).
@@ -106,11 +108,11 @@ export async function clientsApi(req,env,user,data,url,now){
  if(req.method==='GET'&&path==='/api/client-stages')return json({stages});
  if(req.method==='GET'&&path==='/api/clients'){
   const search=clean(url.searchParams.get('q'),100), term='%'+search.replace(/[\\%_]/g,'\\$&')+'%';
-  const rows=await db.prepare("SELECT id,lead_id,company,contact_name,phone,email,status,owner,reserved_until,updated_at,test_deal FROM clients WHERE company LIKE ? ESCAPE '\\' OR contact_name LIKE ? ESCAPE '\\' OR phone LIKE ? ESCAPE '\\' OR email LIKE ? ESCAPE '\\' ORDER BY updated_at DESC LIMIT 200").bind(term,term,term,term).all();
+  const rows=await db.prepare(`SELECT id,lead_id,company,contact_name,phone,email,status,owner,reserved_until,updated_at,test_deal FROM clients WHERE ${personal?'assigned_operator=? AND test_deal=0 AND ':''}(company LIKE ? ESCAPE '\\' OR contact_name LIKE ? ESCAPE '\\' OR phone LIKE ? ESCAPE '\\' OR email LIKE ? ESCAPE '\\' ) ORDER BY updated_at DESC LIMIT 200`).bind(...(personal?[user]:[]),term,term,term,term).all();
   return json({clients:rows.results,limit:200});
  }
  if(req.method==='GET'&&path==='/api/client-candidates'){
-  const rows=await db.prepare("SELECT l.id,l.name,l.phone FROM leads l WHERE l.status='connected' AND NOT EXISTS (SELECT 1 FROM clients c WHERE c.lead_id=l.id) ORDER BY l.id DESC LIMIT 200").all();return json({leads:rows.results});
+  const rows=await db.prepare("SELECT l.id,l.name,l.phone FROM leads l WHERE l.status='connected' AND (?=0 OR (SELECT operator FROM calls WHERE lead_id=l.id AND result='connected' ORDER BY id DESC LIMIT 1)=?) AND NOT EXISTS (SELECT 1 FROM clients c WHERE c.lead_id=l.id) ORDER BY l.id DESC LIMIT 200").bind(Number(personal),user).all();return json({leads:rows.results});
  }
  if(req.method==='GET'&&path==='/api/client-highlevel-search'){
   const query=clean(url.searchParams.get('q'),100);if(query.length<3)return json({error:"Please enter at least three characters"},400);
@@ -139,18 +141,21 @@ export async function clientsApi(req,env,user,data,url,now){
  }
  if(req.method!=='POST'||!path.startsWith('/api/client'))return null;
  if(path==='/api/client-create'){
-  let lead=null;if(data.lead_id!==undefined){if(!Number.isInteger(data.lead_id))return json({error:"Incorrect company"},400);lead=await db.prepare('SELECT id,name,phone,address,website FROM leads WHERE id=?').bind(data.lead_id).first();if(!lead)return json({error:"Company not found"},404);const old=await db.prepare('SELECT id FROM clients WHERE lead_id=?').bind(lead.id).first();if(old)return json({id:old.id,existing:true});}
+  if(personal&&data.highlevel_id)return json({error:'Ask the administrator to link an existing HighLevel contact.'},403);
+  let lead=null;if(data.lead_id!==undefined){if(!Number.isInteger(data.lead_id))return json({error:"Incorrect company"},400);lead=await db.prepare('SELECT id,name,phone,address,website FROM leads WHERE id=?').bind(data.lead_id).first();if(!lead)return json({error:"Company not found"},404);
+   if(personal&&!await db.prepare("SELECT id FROM leads WHERE id=? AND ((reserved_by=? AND reserved_until>?) OR (status='connected' AND (SELECT operator FROM calls WHERE lead_id=leads.id AND result='connected' ORDER BY id DESC LIMIT 1)=?))").bind(lead.id,user,now,user).first())return json({error:'Lead is not assigned to you'},404);
+   const old=await db.prepare('SELECT id FROM clients WHERE lead_id=?').bind(lead.id).first();if(old)return personal?json({error:'A client record already exists. Ask the administrator.'},409):json({id:old.id,existing:true});}
   const vals=values(lead?{company:lead.name,phone:lead.phone,address:lead.address,website:lead.website}:data);const error=validate(vals);if(error)return json({error},400);const packageType=clean(data.package_type,20);if(!['','website','webai','ai'].includes(packageType))return json({error:"Invalid package"},400);const id=uuid();
-  try{await db.batch([db.prepare('INSERT INTO clients(id,lead_id,company,contact_name,phone,email,address,website,highlevel_id,status,package_type,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)').bind(id,lead?.id??null,...vals,'interested',packageType,now,now),db.prepare('INSERT INTO client_events(id,client_id,actor,kind,body,created_at) VALUES(?,?,?,?,?,?)').bind(uuid(),id,user,'status','interested',now)]);}catch(e){if(lead){const old=await db.prepare('SELECT id FROM clients WHERE lead_id=?').bind(lead.id).first();if(old)return json({id:old.id,existing:true});}throw e}return json({id});
+  try{await db.batch([db.prepare('INSERT INTO clients(id,lead_id,company,contact_name,phone,email,address,website,highlevel_id,status,package_type,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)').bind(id,lead?.id??null,...vals,'interested',packageType,now,now),db.prepare('INSERT INTO client_events(id,client_id,actor,kind,body,created_at) VALUES(?,?,?,?,?,?)').bind(uuid(),id,user,'status','interested',now),...(isolation?[db.prepare('UPDATE clients SET assigned_operator=? WHERE id=?').bind(user,id)]:[])]);}catch(e){if(lead){const old=await db.prepare('SELECT id FROM clients WHERE lead_id=?').bind(lead.id).first();if(old)return personal?json({error:'A client record already exists. Ask the administrator.'},409):json({id:old.id,existing:true});}throw e}return json({id});
  }
  const id=data.id;if(!validId(id))return json({error:"Incorrect client"},400);
  if(path==='/api/client-claim'){
-  const claimed=await db.prepare('UPDATE clients SET owner=?,reserved_until=? WHERE id=? AND (owner IS NULL OR owner=? OR reserved_until IS NULL OR reserved_until<=?) RETURNING id,owner,reserved_until,highlevel_id').bind(user,now+1800,id,user,now).first();
+  const claimed=await db.prepare(`UPDATE clients SET owner=?,reserved_until=? WHERE id=? AND (owner IS NULL OR owner=? OR reserved_until IS NULL OR reserved_until<=?) ${personal?'AND assigned_operator=? AND test_deal=0':''} RETURNING id,owner,reserved_until,highlevel_id`).bind(user,now+1800,id,user,now,...(personal?[user]:[])).first();
   if(!claimed)return json({error:"The client is already working for another employee"},409);
   const {highlevel_id:contactId,...client}=claimed;
   // The claim stands on its own; HighLevel only follows it. A failed
   // assignment is reported to the operator and logged, never rolled back.
-  const assignment=await assignContactToOperator(env,{contactId,operatorEmail:user});
+  const assignment=isolation&&isAdmin(env,user)?{status:'skipped'}:await assignContactToOperator(env,{contactId,operatorEmail:user});
   if(['assigned','failed'].includes(assignment.status)){
    const body=assignment.status==='assigned'?"HighLevel: contact assigned to "+user:"HighLevel: contact not assigned to "+user+' ('+assignment.reason+')';
    try{await db.prepare("INSERT INTO client_events(id,client_id,actor,kind,body,created_at) VALUES(?,?,?,'highlevel',?,?)").bind(uuid(),id,user,body,now).run()}catch{}
@@ -162,6 +167,7 @@ export async function clientsApi(req,env,user,data,url,now){
  if(path==='/api/client-update'){
   const vals=values(data);let err=validate(vals);if(err)return json({error:err},400);if(!Object.hasOwn(stages,data.status))return json({error:"Incorrect status"},400);
   const current=await db.prepare('SELECT status,updated_at,package_type,highlevel_id FROM clients WHERE id=? AND owner=? AND reserved_until>?').bind(id,user,now).first();if(!current)return json({error:"Take ownership of the client record first"},409);
+  if(personal&&vals[6]!==current.highlevel_id)return json({error:"Ask the administrator to change the HighLevel contact link."},403);
   if(data.status!==current.status&&!manualStages.has(data.status))return json({error:"This step requires HighLevel confirmation. Automatic processing is not yet enabled."},400);
   const packageType=data.package_type===undefined?current.package_type:clean(data.package_type,20);if(!['','website','webai','ai'].includes(packageType))return json({error:"Invalid package"},400);
   if(!Number.isInteger(data.updated_at)||data.updated_at!==current.updated_at)return json({error:"The data has changed. Refresh the card and repeat"},409);

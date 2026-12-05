@@ -12,6 +12,10 @@ const short=(s,n=140)=>{s=String(s).replace(/\s+/g,' ').trim();return s.length>n
 // separately. The actor never notifies themselves.
 export async function cardRecipients(env,clientId,actor){
  const owner=ownerOf(env);
+ if(env.OPERATOR_CLIENT_ISOLATION==='true'){
+  const card=await env.DB.prepare('SELECT assigned_operator FROM clients WHERE id=? AND test_deal=0').bind(clientId).first();
+  return [...new Set([owner,card?.assigned_operator])].filter(email=>email&&email!==actor);
+ }
  const [card,people]=await Promise.all([
   env.DB.prepare("SELECT c.owner,(SELECT x.actor FROM client_events x WHERE x.client_id=c.id AND x.kind='status' AND x.body='interested' ORDER BY x.created_at,x.rowid LIMIT 1) AS creator FROM clients c WHERE c.id=?").bind(clientId).first(),
   env.DB.prepare('SELECT DISTINCT author FROM client_messages WHERE client_id=?').bind(clientId).all()
@@ -55,9 +59,10 @@ export async function chatApi(req,env,user,data,url,now){
   return json({ok:true,id,notified:recipients.length});
  }
  if(req.method==='GET'&&path==='/api/notifications'){
+  const scope=env.OPERATOR_CLIENT_ISOLATION==='true'&&!isAdmin?' AND EXISTS (SELECT 1 FROM clients c2 WHERE c2.id=n.client_id AND c2.assigned_operator=n.recipient AND c2.test_deal=0)':'';
   const [unread,items]=await Promise.all([
-   db.prepare('SELECT count(*) AS n FROM notifications WHERE recipient=? AND read_at IS NULL').bind(user).first(),
-   db.prepare('SELECT n.id,n.client_id,n.kind,n.actor,n.body,n.created_at,n.read_at,c.company FROM notifications n LEFT JOIN clients c ON c.id=n.client_id WHERE n.recipient=? ORDER BY n.created_at DESC,n.rowid DESC LIMIT 50').bind(user).all()
+   db.prepare('SELECT count(*) AS n FROM notifications n WHERE n.recipient=? AND n.read_at IS NULL'+scope).bind(user).first(),
+   db.prepare('SELECT n.id,n.client_id,n.kind,n.actor,n.body,n.created_at,n.read_at,c.company FROM notifications n LEFT JOIN clients c ON c.id=n.client_id WHERE n.recipient=?'+scope+' ORDER BY n.created_at DESC,n.rowid DESC LIMIT 50').bind(user).all()
   ]);
   return json({unread:unread?.n||0,items:items.results});
  }

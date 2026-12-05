@@ -1,3 +1,4 @@
+import {canAccessClientRoute,scoped} from './client-access.mjs';
 import {deliverablesApi} from './deliverables.mjs';
 import {chatApi} from './client-chat.mjs';
 import {analyticsApi} from './analytics.mjs';
@@ -19,13 +20,15 @@ export default {async scheduled(controller,env,ctx){
 },async fetch(req,env){const url=new URL(req.url);const user=await identity(req,env);if(!user)return json({error:"Cloudflare Access authorization required"},401);if(!url.pathname.startsWith('/api/')){const asset=await env.ASSETS.fetch(req);const headers=new Headers(asset.headers);headers.set('cache-control','no-store');return new Response(asset.body,{status:asset.status,statusText:asset.statusText,headers})}
  if(req.method==='POST'&&req.headers.get('Origin')!==url.origin)return json({error:"Invalid request source"},403);
  const db=env.DB,now=Math.floor(Date.now()/1000);
+ if(req.method==='GET'&&!await canAccessClientRoute(req,env,user,url,null))return json({error:'Client not found or access restricted'},404);
  const analytics=await analyticsApi(req,env,user,url);if(analytics)return analytics;
  if(req.method==='GET'){const d=await deliverablesApi(req,env,user,null,url,now);if(d)return d;const c=await chatApi(req,env,user,null,url,now);if(c)return c;}
- if(req.method==='GET'&&url.pathname==='/api/me')return json({username:user,csrf:'access',isOwner:user===String(env.OWNER_EMAIL||'').toLowerCase()});
+ if(req.method==='GET'&&url.pathname==='/api/me')return json({username:user,csrf:'access',personalClients:scoped(env,user),isOwner:user===String(env.OWNER_EMAIL||'').toLowerCase()});
  if(req.method==='GET'&&url.pathname==='/api/stats'){const [r,w,c]=await Promise.all([db.prepare("SELECT count(*) n FROM leads WHERE status IN ('ready','retry') AND available_at<=? AND (reserved_until IS NULL OR reserved_until<=?) AND NOT EXISTS (SELECT 1 FROM clients c WHERE c.lead_id=leads.id)").bind(now,now).first(),db.prepare("SELECT count(*) n FROM leads WHERE status='retry' AND available_at>? AND NOT EXISTS (SELECT 1 FROM clients c WHERE c.lead_id=leads.id)").bind(now).first(),db.prepare('SELECT result,count(*) n FROM calls GROUP BY result').all()]);return json({ready:r.n,waiting:w.n,counts:Object.fromEntries(c.results.map(x=>[x.result,x.n]))})}
  if(req.method==='GET' && url.pathname.startsWith('/api/client')){const response=await clientsApi(req,env,user,null,url,now);if(response)return response;}
  if(req.method!=='POST')return json({error:"Not found"},404);
  let data;try{if(Number(req.headers.get('content-length')||0)>1000000)return json({error:"Request too big"},413);data=await req.json()}catch{return json({error:"Invalid request"},400)}
+ if(!await canAccessClientRoute(req,env,user,url,data))return json({error:'Client not found or access restricted'},404);
  {const d=await deliverablesApi(req,env,user,data,url,now);if(d)return d;const c=await chatApi(req,env,user,data,url,now);if(c)return c;}
  if(url.pathname.startsWith('/api/client')){const response=await clientsApi(req,env,user,data,url,now);if(response)return response;}
  if(url.pathname==='/api/next'){const lead=await db.prepare("UPDATE leads SET reserved_by=?,reserved_until=? WHERE id=(SELECT id FROM leads WHERE status IN ('ready','retry') AND ((reserved_by=? AND reserved_until>?) OR (available_at<=? AND (reserved_until IS NULL OR reserved_until<=?))) AND NOT EXISTS (SELECT 1 FROM clients c WHERE c.lead_id=leads.id) ORDER BY CASE WHEN reserved_by=? AND reserved_until>? THEN 0 ELSE 1 END,available_at,id LIMIT 1) RETURNING *").bind(user,now+1800,user,now,now,now,user,now).first();return json({lead})}

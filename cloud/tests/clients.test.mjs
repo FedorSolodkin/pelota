@@ -174,3 +174,25 @@ test('binding resets prevent old events and payment bindings returning after rel
  snap=await request('/api/client?id='+id);assert.equal((await request('/api/client-update',{...data,updated_at:snap.client.updated_at,highlevel_id:'old',package_type:'webai'})).status,200);
  result=await request('/api/client-deal-streams?id='+id);assert.equal(result.streams.website,'none');assert.equal(result.complete,false);
 });
+
+
+test('isolated clients stay private after the editing reservation is released',async()=>{
+ const {canAccessClientRoute}=await import('../client-access.mjs');
+ db.exec(readFileSync(new URL('../client-ownership.sql',import.meta.url),'utf8'));
+ Object.assign(env,{OWNER_EMAIL:'admin@example.com',OPERATOR_CLIENT_ISOLATION:'true'});
+ try{
+  const {id}=await request('/api/client-create',{company:'Private test record'},'one@example.com');
+  assert.ok(id);
+  await request('/api/client-claim',{id},'one@example.com');
+  await request('/api/client-release',{id},'one@example.com');
+  assert.ok((await request('/api/clients?q=Private')).clients.some(c=>c.id===id));
+  assert.equal((await request('/api/clients?q=Private',null,'two@example.com')).clients.length,0);
+  assert.ok((await request('/api/clients?q=Private',null,'admin@example.com')).clients.some(c=>c.id===id));
+  for(const path of ['/api/client','/api/client-messages','/api/client-deliverables','/api/client-highlevel']){
+   const url=new URL('https://operators.peloni.us'+path+'?id='+id);
+   assert.equal(await canAccessClientRoute(new Request(url),env,'two@example.com',url,null),false);
+   assert.equal(await canAccessClientRoute(new Request(url),env,'one@example.com',url,null),true);
+  }
+  assert.equal((await request('/api/client-claim',{id},'two@example.com')).status,409);
+ }finally{delete env.OPERATOR_CLIENT_ISOLATION;delete env.OWNER_EMAIL}
+});
