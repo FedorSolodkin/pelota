@@ -1,3 +1,4 @@
+import {notifyCard} from './client-chat.mjs';
 const json=(data,status=200)=>new Response(JSON.stringify(data),{status,headers:{'content-type':'application/json; charset=utf-8','cache-control':'no-store','x-content-type-options':'nosniff'}});
 const validId=s=>typeof s==='string'&&/^[a-f0-9-]{36}$/.test(s);
 export async function deliverablesApi(req,env,user,data,url,now){
@@ -11,5 +12,7 @@ export async function deliverablesApi(req,env,user,data,url,now){
  let link;try{link=new URL(data.url);if(!['http:','https:'].includes(link.protocol)||link.username||link.password)throw Error()}catch{return json({error:'Укажите полную ссылку http или https'},400)}
  const stmt=data.revision===0?env.DB.prepare('INSERT OR IGNORE INTO client_deliverables(client_id,kind,url,updated_by,updated_at,revision) VALUES(?,?,?,?,?,1)').bind(id,data.kind,link.href,user,now):env.DB.prepare('UPDATE client_deliverables SET url=?,updated_by=?,updated_at=?,revision=revision+1 WHERE client_id=? AND kind=? AND revision=?').bind(link.href,user,now,id,data.kind,data.revision);
  const result=await stmt.run();if(!result.meta.changes)return json({error:'Ссылка изменилась. Обновите карточку.'},409);
+ let company='клиент';try{company=(await env.DB.prepare('SELECT company FROM clients WHERE id=?').bind(id).first())?.company||company}catch{}
+ await notifyCard(env,{clientId:id,kind:data.kind==='demo'?'demo_updated':'site_updated',actor:user,body:(data.kind==='demo'?(data.revision===0?'Добавлено демо':'Обновлено демо'):(data.revision===0?'Добавлен сайт':'Обновлён сайт'))+' · '+company,now});
  return json({ok:true,status:data.kind==='demo'?'Демо готово':'Сайт готов',revision:data.revision+1});
 }
