@@ -7,6 +7,7 @@ import {discoverInvoiceCandidates} from './deal-sync/invoice-discovery.mjs';
 import {lookupContactByEmail} from './deal-sync/contact-lookup.mjs';
 import {createLinkedContact} from './deal-sync/contact-create.mjs';
 import {bindEvidence} from './deal-sync/bindings.mjs';
+import {assignContactToOperator,assignmentMessages} from './deal-sync/contact-assign.mjs';
 import {evidenceLiveMode,evidenceModeName,dealLiveMode,testDealsEnabled} from './deal-sync/evidence-mode.mjs';
 const json=(data,status=200)=>new Response(JSON.stringify(data),{status,headers:{'content-type':'application/json; charset=utf-8','cache-control':'no-store','x-content-type-options':'nosniff'}});
 const clean=(v,n)=>String(v??'').trim().slice(0,n);
@@ -144,7 +145,18 @@ export async function clientsApi(req,env,user,data,url,now){
  }
  const id=data.id;if(!validId(id))return json({error:'Некорректный клиент'},400);
  if(path==='/api/client-claim'){
-  const client=await db.prepare('UPDATE clients SET owner=?,reserved_until=? WHERE id=? AND (owner IS NULL OR owner=? OR reserved_until IS NULL OR reserved_until<=?) RETURNING id,owner,reserved_until').bind(user,now+1800,id,user,now).first();return client?json({client}):json({error:'Клиент уже находится в работе у другого сотрудника'},409);
+  const claimed=await db.prepare('UPDATE clients SET owner=?,reserved_until=? WHERE id=? AND (owner IS NULL OR owner=? OR reserved_until IS NULL OR reserved_until<=?) RETURNING id,owner,reserved_until,highlevel_id').bind(user,now+1800,id,user,now).first();
+  if(!claimed)return json({error:'Клиент уже находится в работе у другого сотрудника'},409);
+  const {highlevel_id:contactId,...client}=claimed;
+  // The claim stands on its own; HighLevel only follows it. A failed
+  // assignment is reported to the operator and logged, never rolled back.
+  const assignment=await assignContactToOperator(env,{contactId,operatorEmail:user});
+  if(['assigned','failed'].includes(assignment.status)){
+   const body=assignment.status==='assigned'?'HighLevel: контакт назначен оператору '+user:'HighLevel: контакт не назначен оператору '+user+' ('+assignment.reason+')';
+   try{await db.prepare("INSERT INTO client_events(id,client_id,actor,kind,body,created_at) VALUES(?,?,?,'highlevel',?,?)").bind(uuid(),id,user,body,now).run()}catch{}
+  }
+  const message=assignment.status==='failed'?assignmentMessages[assignment.reason]||assignmentMessages.failed:assignmentMessages[assignment.status]||'';
+  return json({client,assignment:{status:assignment.status,reason:assignment.reason||null,message}});
  }
  if(path==='/api/client-release'){await db.prepare('UPDATE clients SET owner=NULL,reserved_until=NULL WHERE id=? AND owner=?').bind(id,user).run();return json({ok:true});}
  if(path==='/api/client-update'){

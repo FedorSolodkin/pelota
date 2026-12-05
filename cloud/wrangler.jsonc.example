@@ -29,6 +29,11 @@
     // Manager actions start HighLevel workflows (contracts, invoices, emails). Keep disabled
     // until each action is approved; then list approved actions explicitly.
     "GHL_DECISIONS_ENABLED": "false",
+    // "Взять в работу" assigns the linked HighLevel contact to the HighLevel user
+    // with the operator's email. Needs users.readonly + contacts.readonly on
+    // HIGHLEVEL_API_TOKEN and contacts.write on HIGHLEVEL_WRITE_TOKEN. An assignment
+    // can trigger HighLevel workflows: check them before setting "true".
+    "CONTACT_ASSIGN_ENABLED": "false",
     "GHL_DECISIONS_ALLOWED": ""
   }
 }
