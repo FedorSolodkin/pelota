@@ -15,7 +15,7 @@ function fixture(){
 test('create links one verified contact and rejects an existing email',async()=>{
  const f=fixture(), input={clientId:f.clientId,user:'owner',now:100};let writes=0;
  const request=async(url,opt)=>{if(opt.method==='POST'){writes++;return Response.json({contact:{id:'new',locationId:'sandbox',email:'user@example.com'}})}return Response.json({contacts:[]})};
- assert.deepEqual(await create(f.env,input,{request}),{status:'created',contact_id:'new'});assert.equal(writes,1);assert.equal(f.sql.prepare('SELECT highlevel_id FROM clients').get().highlevel_id,'new');
+ assert.deepEqual(await create(f.env,input,{request}),{status:'created',contact_id:'new',assignment:{status:'disabled',reason:null,message:''}});assert.equal(writes,1);assert.equal(f.sql.prepare('SELECT highlevel_id FROM clients').get().highlevel_id,'new');
  assert.equal((await create(f.env,input,{request})).status,'already_linked');
  const g=fixture();assert.equal((await create(g.env,input,{request:async()=>Response.json({contacts:[{id:'old',locationId:'sandbox'}]})})).status,'existing_contact');
 });
@@ -41,4 +41,25 @@ test('expired reservation prevents a write or a delayed response from linking',a
   const result=await create(f.env,input,{request,clock:()=>time});
   assert.equal(result.status,expiryDuring==='lookup'?'changed':'uncertain');assert.equal(writes,expiryDuring==='lookup'?0:1);assert.equal(f.sql.prepare('SELECT highlevel_id FROM clients').get().highlevel_id,'');
  }
+});
+
+test('a contact created by an operator is assigned to that operator in HighLevel',async()=>{
+ const f=fixture();f.env.CONTACT_ASSIGN_ENABLED='true';
+ const contact={id:'new',locationId:'sandbox',email:'user@example.com'};const puts=[];
+ const request=async(url,opt={})=>{const path=new URL(url).pathname;
+  if(opt.method==='POST')return Response.json({contact});
+  if(opt.method==='PUT'){puts.push(JSON.parse(opt.body));Object.assign(contact,JSON.parse(opt.body));return Response.json({succeded:true})}
+  if(path==='/users/')return Response.json({users:[{id:'u-op',email:'operator@example.com'}]});
+  if(path==='/contacts/new')return Response.json({contact});
+  return Response.json({contacts:[]})};
+ f.sql.prepare("UPDATE clients SET owner='operator@example.com'").run();
+ const r=await create(f.env,{clientId:f.clientId,user:'operator@example.com',now:100},{request});
+ assert.equal(r.status,'created');assert.deepEqual(r.assignment,{status:'assigned',reason:null,message:'Контакт назначен вам в HighLevel.'});
+ assert.deepEqual(puts,[{assignedTo:'u-op'}]);
+ // If the operator has no HighLevel user, the contact is still created and linked; the reason is shown.
+ const g=fixture();g.env.CONTACT_ASSIGN_ENABLED='true';g.sql.prepare("UPDATE clients SET owner='nobody@example.com'").run();
+ const contact2={id:'new',locationId:'sandbox',email:'user@example.com'};
+ const r2=await create(g.env,{clientId:g.clientId,user:'nobody@example.com',now:100},{request:async(url,opt={})=>{const path=new URL(url).pathname;if(opt.method==='POST')return Response.json({contact:contact2});if(path==='/users/')return Response.json({users:[]});if(path==='/contacts/new')return Response.json({contact:contact2});return Response.json({contacts:[]})}});
+ assert.equal(r2.status,'created');assert.equal(r2.assignment.reason,'operator_not_in_highlevel');assert.match(r2.assignment.message,/нет пользователя с вашей почтой/);
+ assert.equal(g.sql.prepare('SELECT highlevel_id FROM clients').get().highlevel_id,'new');
 });
