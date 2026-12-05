@@ -21,6 +21,14 @@ async function readContact(env,contactId,request){
  return contact;
 }
 async function findUser(env,email,request){
+ if(env.HIGHLEVEL_USER_MAP){
+  let map;try{map=JSON.parse(env.HIGHLEVEL_USER_MAP)}catch{throw Error('users_unavailable')}
+  if(!map||typeof map!=='object'||Array.isArray(map))throw Error('users_unavailable');
+  if(Object.hasOwn(map,email)){
+   if(!idOk(map[email]))throw Error('users_unavailable');
+   return {id:map[email]};
+  }
+ }
  const url=new URL(API+'/users/');url.searchParams.set('locationId',env.HIGHLEVEL_LOCATION_ID);
  const r=await request(url,{headers:headers(env.HIGHLEVEL_API_TOKEN),signal:AbortSignal.timeout(8000)});
  if(!r.ok)throw Error('users_unavailable');

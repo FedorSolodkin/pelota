@@ -36,6 +36,20 @@ test('assigns the contact to the HighLevel user with the operator email and conf
  assert.ok(hl.state.tokens.filter(([m])=>m==='GET').every(([,t])=>t==='Bearer read'));
 });
 
+test('verified configured user mapping avoids the users endpoint and confirms assignment',async()=>{
+ const hl=fakeHighLevel();
+ const env={...base,HIGHLEVEL_USER_MAP:JSON.stringify({'anna@example.com':'u-anna'})};
+ assert.deepEqual(await assignContactToOperator(env,{contactId:'c1',operatorEmail:'Anna@Example.com'},hl),{status:'assigned',userId:'u-anna'});
+ assert.deepEqual(hl.state.puts,[{assignedTo:'u-anna'}]);
+ assert.equal(hl.state.tokens.length,3);
+});
+
+test('invalid configured mapping refuses assignment',async()=>{
+ const hl=fakeHighLevel();
+ assert.equal((await assignContactToOperator({...base,HIGHLEVEL_USER_MAP:'{'},{contactId:'c1',operatorEmail:'anna@example.com'},hl)).status,'failed');
+ assert.equal(hl.state.puts.length,0);
+});
+
 test('does not write when the contact is already assigned to the operator',async()=>{
  const hl=fakeHighLevel({assignedTo:'u-anna'});
  assert.deepEqual(await assignContactToOperator(base,{contactId:'c1',operatorEmail:'anna@example.com'},hl),{status:'already',userId:'u-anna'});
